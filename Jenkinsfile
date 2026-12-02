@@ -1,4 +1,4 @@
-// The uploadFwResults step comes from the firmware CI library
+// The uploadFwArtifact step comes from the firmware CI library
 // https://github.com/wirenboard/jenkins-pipeline-lib-fw
 // TEMPORARY: pinned to the library PR branch; switch back to fwci@master before merge
 @Library('fwci@feature/upload-fw-results') _
@@ -891,7 +891,7 @@ pipeline {
             // somebody can see, whereas the repeated publish it replaces was invisible by
             // construction.
             //
-            // What the upload does: the uploadFwResults step of the fwci library takes
+            // What the upload does: the uploadFwArtifact step of the fwci library takes
             // result/*.bin from this workspace — the release binaries 'Build firmware' copied
             // there — and puts each one into the firmware bucket under its signature as
             // <version>.bin, latest.bin and latest.txt. On 'main' that happens on every build,
@@ -927,7 +927,7 @@ pipeline {
             }
             steps {
                 script {
-                    uploadFwResults(uploadFromBranch: params.UPLOAD_FROM_BRANCH)
+                    uploadFwArtifact(dir: 'result', uploadFromBranch: params.UPLOAD_FROM_BRANCH)
                 }
             }
         }
