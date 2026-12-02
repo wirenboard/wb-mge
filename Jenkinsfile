@@ -1,6 +1,7 @@
 // The uploadFwResults step comes from the firmware CI library
 // https://github.com/wirenboard/jenkins-pipeline-lib-fw
-@Library('fwci@master') _
+// TEMPORARY: pinned to the library PR branch; switch back to fwci@master before merge
+@Library('fwci@feature/upload-fw-results') _
 
 pipeline {
     agent {
