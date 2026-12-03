@@ -927,7 +927,9 @@ pipeline {
             }
             steps {
                 script {
-                    uploadFwArtifact(dir: 'result', uploadFromBranch: params.UPLOAD_FROM_BRANCH)
+                    for (f in findFiles(glob: 'result/*__*')) {
+                        uploadFwArtifact(file: f.path, uploadFromBranch: params.UPLOAD_FROM_BRANCH)
+                    }
                 }
             }
         }
