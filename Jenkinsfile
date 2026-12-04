@@ -928,7 +928,12 @@ pipeline {
             steps {
                 script {
                     for (f in findFiles(glob: 'result/*__*')) {
+                        // release bucket: only from main, other branches by hand with UPLOAD_FROM_BRANCH
                         uploadFwArtifact(file: f.path, uploadFromBranch: params.UPLOAD_FROM_BRANCH)
+                        // sandbox: every build, same as buildFirmware
+                        uploadFwArtifact(file: f.path, uploadFromBranch: true,
+                                         root: 's3://wb-modbus-registers-table/staging-jenkins-fw',
+                                         credentialsId: 's3cmd-wb-modbus-registers-table')
                     }
                 }
             }
