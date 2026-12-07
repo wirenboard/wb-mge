@@ -1,7 +1,6 @@
 // The uploadFwArtifact step comes from the firmware CI library
 // https://github.com/wirenboard/jenkins-pipeline-lib-fw
-// TEMPORARY: pinned to the library PR branch; switch back to fwci@master before merge
-@Library('fwci@feature/upload-fw-results') _
+@Library('fwci@master') _
 
 pipeline {
     agent {
@@ -927,10 +926,13 @@ pipeline {
             }
             steps {
                 script {
-                    for (f in findFiles(glob: 'result/*__*')) {
-                        // release bucket: only from main, other branches by hand with UPLOAD_FROM_BRANCH
+                    def files = findFiles(glob: 'result/*__*')
+                    // release bucket first and in its own loop: a sandbox failure must not stop it
+                    for (f in files) {
                         uploadFwArtifact(file: f.path, uploadFromBranch: params.UPLOAD_FROM_BRANCH)
-                        // sandbox: every build, same as buildFirmware
+                    }
+                    // sandbox: every build, same as buildFirmware
+                    for (f in files) {
                         uploadFwArtifact(file: f.path, uploadFromBranch: true,
                                          root: 's3://wb-modbus-registers-table/staging-jenkins-fw',
                                          credentialsId: 's3cmd-wb-modbus-registers-table')
