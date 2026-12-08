@@ -662,6 +662,81 @@ void test_auth_restored_session_lives_a_day_from_the_restart(void)
     TEST_ASSERT_FALSE(session_is_valid(&session));
 }
 
+// ===================================================================
+// Current password for a credentials change
+// ===================================================================
+
+static auth_current_pass_result_t check_current(const char *current_pass, uint32_t *wait_seconds)
+{
+    return auth_check_current_password(&req, current_pass, wait_seconds);
+}
+
+void test_auth_current_password_is_not_needed_while_it_is_the_factory_one(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the factory password needs no confirmation");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("admin");
+    uint32_t wait = 0;
+
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current(NULL, &wait));
+}
+
+void test_auth_current_password_must_match(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the right current password confirms, others do not");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    uint32_t wait = 0;
+
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current("wirenboard", &wait));
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_WRONG, check_current("guess", &wait));
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_WRONG, check_current("", &wait));
+    TEST_ASSERT_EQUAL_MESSAGE(AUTH_CURRENT_PASS_WRONG, check_current(NULL, &wait), "not sent is not confirmed");
+}
+
+void test_auth_missing_current_password_is_not_counted_as_a_guess(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - forgetting the field does not lock the client");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    uint32_t wait = 0;
+    for (int i = 0; i < (LOGIN_LIMITER_FREE_ATTEMPTS * 2); i++) {
+        TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_WRONG, check_current(NULL, &wait));
+    }
+
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current("wirenboard", &wait));
+}
+
+void test_auth_wrong_current_passwords_share_the_login_count(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a stolen session cannot guess the password faster than a login");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    uint32_t wait = 0;
+    for (int i = 0; i < (LOGIN_LIMITER_FREE_ATTEMPTS - 1); i++) {
+        fail_login();
+    }
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_WRONG, check_current("guess", &wait));
+
+    TEST_ASSERT_EQUAL_MESSAGE(AUTH_CURRENT_PASS_WAIT, check_current("wirenboard", &wait),
+                              "a waiting client is refused even with the right password");
+    TEST_ASSERT_EQUAL_UINT32(LOGIN_LIMITER_FIRST_LOCK_MS / 1000, wait);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, try_correct_login(), "the login waits as well");
+
+    advance_time_ms(LOGIN_LIMITER_FIRST_LOCK_MS);
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current("wirenboard", &wait));
+    TEST_ASSERT_EQUAL_UINT32(0, wait);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -698,6 +773,11 @@ int main(void)
     RUN_TEST(test_auth_sessions_from_before_a_power_loss_never_come_back);
     RUN_TEST(test_auth_dropped_sessions_stay_dropped_after_a_software_restart);
     RUN_TEST(test_auth_restored_session_lives_a_day_from_the_restart);
+
+    RUN_TEST(test_auth_current_password_is_not_needed_while_it_is_the_factory_one);
+    RUN_TEST(test_auth_current_password_must_match);
+    RUN_TEST(test_auth_missing_current_password_is_not_counted_as_a_guess);
+    RUN_TEST(test_auth_wrong_current_passwords_share_the_login_count);
 
     return UNITY_END();
 }

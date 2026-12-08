@@ -24,6 +24,8 @@ const warningAlertMessage = (warning: SettingsWarning): string =>
 const ERROR_MESSAGES: Record<string, string> = {
   'Invalid settings value': 'error_invalid_settings_value',
   'Password must differ from the login': 'error_password_equals_login',
+  'Current password is wrong': 'error_current_pass_wrong',
+  'Too many failed login attempts': 'error_too_many_attempts',
 };
 
 export const settingsErrorMessage = (deviceError?: string): string =>
@@ -83,10 +85,12 @@ export const useSettings = () => {
     const serverData = await api<Settings>('settings');
     if (data.value && initData.value && serverData) {
       for (const key of savedKeys) {
-        (data.value as any)[key] = (serverData as any)[key];
+        const serverValue = (serverData as any)[key];
+        // A field the device never sends back (a password) comes back undefined, which clears it.
+        (data.value as any)[key] = serverValue;
         // Deep-clone the server value so data and initData do not share the same object reference;
         // without this, editing data[key] would silently mutate initData[key] too, breaking isChanged().
-        (initData.value as any)[key] = JSON.parse(JSON.stringify((serverData as any)[key]));
+        (initData.value as any)[key] = serverValue === undefined ? undefined : JSON.parse(JSON.stringify(serverValue));
       }
     }
     if (serverData?.hostname && savedKeys.includes('hostname')) {

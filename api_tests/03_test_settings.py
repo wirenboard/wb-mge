@@ -5,6 +5,39 @@ import time
 import pytest
 
 
+FACTORY_AP_PASS_SOURCES = ("efuse", "mac")
+
+
+def _restorable(settings):
+    """Settings as POST /settings has to receive them to bring back the state they were read in.
+
+    GET /settings leaves the station Wi-Fi password out and says only whether one is set. The
+    suite starts from the factory settings, where it is empty, so a test that sets one restores
+    the empty value; a password that was set before the test cannot be read back and stays as
+    the test left it.
+    """
+    restored = dict(settings)
+    wifi = settings.get("wifi")
+    if isinstance(wifi, dict) and wifi.get("sta_pass_set") is False:
+        restored["wifi"] = dict(wifi, sta_pass="")
+    return restored
+
+
+def _restore(api, snapshot):
+    """POST the snapshot back, the access point password included.
+
+    That password cannot be read back either. In the suite's starting state it is the factory one,
+    which only a factory reset of the settings brings back, so the reset runs first when a test
+    has replaced it.
+    """
+    wifi = snapshot.get("wifi")
+    if isinstance(wifi, dict) and wifi.get("ap_pass_source") in FACTORY_AP_PASS_SOURCES:
+        current = api.get_settings().json().get("wifi") or {}
+        if current.get("ap_pass_source") != wifi["ap_pass_source"]:
+            api.execute_command("set_default_settings")
+    return api.update_settings(_restorable(snapshot))
+
+
 def test_settings(api):
     """Settings test"""
     response = api.get_settings()
@@ -17,7 +50,7 @@ def test_settings(api):
 
     assert "hostname" in original_settings, "Field hostname is missing"
     assert "login" in original_settings, "Field login is missing"
-    assert "pass" in original_settings, "Field pass is missing"
+    assert "pass" not in original_settings, "GET /settings must not return the web password"
     assert "vout" in original_settings, "Field vout is missing"
     assert "web_port" in original_settings, "Field web_port is missing"
     assert "io_bus" in original_settings, "Field io_bus is missing"
@@ -45,7 +78,7 @@ def test_settings(api):
 
     wifi = original_settings["wifi"]
     wifi_fields = [
-        "mode", "ap_auth", "sta_auth", "ap_ssid", "ap_pass", "sta_ssid", "sta_pass",
+        "mode", "ap_auth", "sta_auth", "ap_ssid", "sta_ssid",
         "ap_ip_static", "ap_mask_static", "ap_gw_static",
         "sta_dhcpc", "sta_ip_static", "sta_mask_static", "sta_gw_static"
     ]
@@ -53,6 +86,12 @@ def test_settings(api):
         assert field in wifi, f"Field {field} is missing"
 
     assert isinstance(wifi["sta_dhcpc"], bool), "Field sta_dhcpc has incorrect type"
+    assert "sta_pass" not in wifi, "GET /settings must not return the station Wi-Fi password"
+    assert isinstance(wifi.get("sta_pass_set"), bool), "Field sta_pass_set is missing or not a bool"
+    assert "ap_pass" not in wifi, "GET /settings must not return the access point password"
+    assert isinstance(wifi.get("ap_pass_set"), bool), "Field ap_pass_set is missing or not a bool"
+    assert wifi.get("ap_pass_source") in ("efuse", "mac", "user"), \
+        f"Field ap_pass_source has incorrect value: {wifi.get('ap_pass_source')!r}"
 
     assert wifi["mode"] in ["ap", "sta", "apsta", "none"], f"Field mode has incorrect value: {wifi['mode']}"
     assert wifi["ap_auth"] in ["open", "wpa2_psk", "wpa3_psk"], f"Field ap_auth has incorrect value: {wifi['ap_auth']}"
@@ -185,6 +224,9 @@ def test_settings(api):
         wifi = new_settings["wifi"]
         for field in wifi_fields:
             assert wifi[field] == test_settings["wifi"][field], f"Incorrect value for field {field}: {wifi[field]}"
+        assert wifi["sta_pass_set"] is True, "sta_pass_set must report the saved station password"
+        assert wifi["ap_pass_set"] is True, "ap_pass_set must report the saved access point password"
+        assert wifi["ap_pass_source"] == "user", "a password written over the API is the user's"
 
         eth = new_settings["ethernet"]
         for field in eth_fields:
@@ -289,7 +331,7 @@ def test_settings(api):
         print("✓ Invalid settings are not saved")
     finally:
         # Restore original settings; do not assert here to preserve the original test exception
-        resp = api.update_settings(original_settings)
+        resp = _restore(api, original_settings)
         if resp.status_code != 200:
             print(f"✗ Failed to restore original settings: HTTP {resp.status_code}")
         else:
@@ -655,7 +697,7 @@ def test_validation_patterns(api):
         print("✓ Limit exceeding is handled")
     finally:
         # Restore all original settings, including wifi fields changed by this test
-        api.update_settings(original)
+        _restore(api, original)
         print("✓ Original settings restored")
 
 
@@ -694,7 +736,7 @@ def test_wifi_password_validation(api):
             f"40-character sta_pass must be accepted: {response.json()}"
         check = api.get_settings()
         assert check.status_code == 200
-        assert check.json()["wifi"]["sta_pass"] == long_pass, \
+        assert check.json()["wifi"]["sta_pass_set"] is True, \
             "40-character sta_pass was not saved"
         print("✓ Long (40-char) Wi-Fi password accepted and saved")
 
@@ -712,7 +754,7 @@ def test_wifi_password_validation(api):
             f"Empty web password must still be rejected: {response.json()}"
         print("✓ Empty web password still rejected (regression control)")
     finally:
-        api.update_settings(original)
+        _restore(api, original)
         print("✓ Original settings restored")
 
 

@@ -997,6 +997,89 @@ void test_read_wifi_pass_from_efuse_read_error(void)
     TEST_ASSERT_EQUAL_STRING_MESSAGE(ap_pass_default, buffer, "Should return MAC-based password when eFuse read fails");
 }
 
+static const char *ap_pass_source_after_first_start(const char *efuse_pass)
+{
+    mock_esp_efuse_reset();
+    if (efuse_pass != NULL) {
+        mock_esp_efuse_set_wifi_password(efuse_pass);
+    }
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_init_with_storage(&test_storage));
+    return setting_items_ap_pass_source();
+}
+
+void test_ap_pass_source_is_efuse_for_the_password_from_efuse(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: the eFuse one");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_EFUSE_STR, ap_pass_source_after_first_start("testpass1234"));
+}
+
+void test_ap_pass_source_is_mac_without_a_password_in_efuse(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: derived from the MAC");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, ap_pass_source_after_first_start(NULL));
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, ap_pass_source_after_first_start("testpas"));
+}
+
+// A device that first started before its eFuse got the password keeps the MAC-derived one: this is
+// what the production test has to catch.
+void test_ap_pass_source_stays_mac_when_efuse_is_programmed_later(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: eFuse programmed after the first start");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, ap_pass_source_after_first_start(NULL));
+
+    mock_esp_efuse_set_wifi_password("testpass1234");
+    setting_items_reset();
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_set_defaults(true));
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, setting_items_ap_pass_source());
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_set_defaults(false));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source(),
+                                     "a factory reset brings the eFuse password in");
+}
+
+void test_ap_pass_source_is_user_for_any_other_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: set by the user");
+    LOG_MESSAGE();
+
+    ap_pass_source_after_first_start("testpass1234");
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, "my-own-pass"));
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_USER_STR, setting_items_ap_pass_source());
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, ""));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(AP_PASS_SOURCE_USER_STR, setting_items_ap_pass_source(),
+                                     "an open access point has no factory password");
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, "testpass1234"));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source(),
+                                     "the eFuse password typed in again is the eFuse password");
+}
+
+// A storage read error gives the default password, and the access point starts with it too, so
+// the source is that of the default.
+void test_ap_pass_source_follows_the_default_on_a_storage_read_error(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: storage read error");
+    LOG_MESSAGE();
+
+    ap_pass_source_after_first_start("testpass1234");
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, "my-own-pass"));
+    mock_storage_read_error_code = ESP_FAIL;
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source());
+}
+
 // Test setting_items_validate function
 void test_setting_items_validate(void)
 {
@@ -1363,6 +1446,12 @@ int main(void)
     RUN_TEST(test_read_wifi_pass_from_efuse_12_symbols);
     RUN_TEST(test_read_wifi_pass_from_efuse_13_symbols);
     RUN_TEST(test_read_wifi_pass_from_efuse_read_error);
+
+    RUN_TEST(test_ap_pass_source_is_efuse_for_the_password_from_efuse);
+    RUN_TEST(test_ap_pass_source_is_mac_without_a_password_in_efuse);
+    RUN_TEST(test_ap_pass_source_stays_mac_when_efuse_is_programmed_later);
+    RUN_TEST(test_ap_pass_source_is_user_for_any_other_password);
+    RUN_TEST(test_ap_pass_source_follows_the_default_on_a_storage_read_error);
 
     RUN_TEST(test_setting_items_validate);
     RUN_TEST(test_setting_items_set_defaults_force);

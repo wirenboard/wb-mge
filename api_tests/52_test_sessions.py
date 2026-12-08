@@ -5,7 +5,8 @@ A session ends a day after its login (checked by the host unit tests: QEMU canno
 on logout, when ten newer logins push it out, and when the sessions are dropped:
 
 - a change of the login or the password ends every session except the one that made it;
-  resending the stored credentials, as the System page does with every save, changes nothing;
+  resending the stored credentials, as the System page does with the login on every save, changes
+  nothing;
 - a factory reset of the settings ends every session, the caller's too.
 
 The sniffer WebSocket checks the session only when it is opened, so dropping sessions also closes

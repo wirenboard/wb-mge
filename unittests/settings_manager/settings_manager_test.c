@@ -3,6 +3,7 @@
 
 #include "settings_manager.h"
 #include "setting_items.h"
+#include "auth.h"
 
 #include "cJSON.h"
 #include "nvs.h"
@@ -19,7 +20,15 @@ extern int       mock_setting_items_save_call_count;
 void             mock_setting_items_reset(void);
 
 extern int       mock_auth_drop_other_sessions_called;
+extern const char *mock_setting_items_ap_pass_source;
+extern auth_current_pass_result_t mock_auth_check_current_password_result;
+extern uint32_t  mock_auth_check_current_password_wait;
+extern int       mock_auth_check_current_password_called;
+extern char      mock_auth_check_current_password_last[64];
+extern bool      mock_auth_check_current_password_last_was_null;
 void             mock_json_utils_set_request(cJSON *request);
+const char      *mock_json_utils_last_response_error(void);
+int              mock_json_utils_last_response_retry_after(void);
 
 extern int       mock_settings_update_call_count;
 // What settings_update_with_status() reports back as the result of the synchronous runtime
@@ -36,6 +45,11 @@ static void reset_all(void)
     mock_setting_items_reset();
     mock_settings_update_reset();
     mock_auth_drop_other_sessions_called = 0;
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_OK;
+    mock_auth_check_current_password_wait = 0;
+    mock_auth_check_current_password_called = 0;
+    mock_auth_check_current_password_last[0] = '\0';
+    mock_auth_check_current_password_last_was_null = false;
 }
 
 // Build a minimal valid request JSON containing a single top-level string field.
@@ -1541,6 +1555,166 @@ void test_post_other_settings_keep_the_sessions(void)
     TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
 }
 
+// ===================================================================
+// Secrets
+// ===================================================================
+
+void test_get_settings_never_returns_the_passwords(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: no web password, no Wi-Fi keys");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "operator12"));
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_STA_PASS, "customer-wifi-key"));
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_AP_PASS, "access-point-key"));
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    TEST_ASSERT_FALSE_MESSAGE(cJSON_HasObjectItem(resp, "pass"), "the web password must not be returned");
+    TEST_ASSERT_TRUE_MESSAGE(cJSON_HasObjectItem(resp, "login"), "the login is not a secret");
+    cJSON *wifi = cJSON_GetObjectItem(resp, "wifi");
+    TEST_ASSERT_NOT_NULL(wifi);
+    TEST_ASSERT_FALSE_MESSAGE(cJSON_HasObjectItem(wifi, "sta_pass"), "the Wi-Fi key must not be returned");
+    TEST_ASSERT_TRUE_MESSAGE(cJSON_IsTrue(cJSON_GetObjectItem(wifi, "sta_pass_set")),
+                             "the client is told that a key is set");
+    TEST_ASSERT_TRUE_MESSAGE(cJSON_HasObjectItem(wifi, "sta_ssid"), "the network name is not a secret");
+    TEST_ASSERT_FALSE_MESSAGE(cJSON_HasObjectItem(wifi, "ap_pass"), "the AP key must not be returned");
+    TEST_ASSERT_TRUE_MESSAGE(cJSON_IsTrue(cJSON_GetObjectItem(wifi, "ap_pass_set")),
+                             "the client is told that an AP key is set");
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(AP_PASS_SOURCE_EFUSE_STR,
+                                     cJSON_GetStringValue(cJSON_GetObjectItem(wifi, "ap_pass_source")),
+                                     "the client is told where the AP key comes from");
+
+    char *text = cJSON_PrintUnformatted(resp);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "operator12"), "the password must appear nowhere");
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "customer-wifi-key"), "the key must appear nowhere");
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "access-point-key"), "the AP key must appear nowhere");
+    cJSON_free(text);
+    cJSON_Delete(resp);
+}
+
+void test_get_settings_reports_an_unset_wifi_key(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: sta_pass_set is false for no key");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_STA_PASS, ""));
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    cJSON *flag = cJSON_GetObjectItem(cJSON_GetObjectItem(resp, "wifi"), "sta_pass_set");
+    TEST_ASSERT_TRUE(cJSON_IsBool(flag));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(flag));
+    cJSON_Delete(resp);
+}
+
+void test_get_settings_reports_an_open_access_point(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: ap_pass_set is false for an open AP");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_AP_PASS, ""));
+    mock_setting_items_ap_pass_source = AP_PASS_SOURCE_USER_STR;
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    cJSON *wifi = cJSON_GetObjectItem(resp, "wifi");
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItem(wifi, "ap_pass_set")));
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_USER_STR, cJSON_GetStringValue(cJSON_GetObjectItem(wifi, "ap_pass_source")));
+    cJSON_Delete(resp);
+}
+
+// The production test relies on the source to tell a device with the eFuse password from one
+// without: a source that cannot be read is left out, as any unreadable setting, never guessed.
+void test_get_settings_leaves_out_an_unreadable_ap_key_source(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: an unreadable AP key source is left out");
+    LOG_MESSAGE();
+
+    mock_setting_items_ap_pass_source = NULL;
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    cJSON *wifi = cJSON_GetObjectItem(resp, "wifi");
+    TEST_ASSERT_FALSE(cJSON_HasObjectItem(wifi, "ap_pass_source"));
+    TEST_ASSERT_FALSE(cJSON_HasObjectItem(wifi, "ap_pass"));
+    cJSON_Delete(resp);
+}
+
+void test_post_credentials_change_passes_the_current_password_on(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The current password of the request is what auth checks");
+    LOG_MESSAGE();
+
+    post_settings("{\"pass\": \"operator12\", \"current_pass\": \"admin\"}");
+
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_check_current_password_called);
+    TEST_ASSERT_EQUAL_STRING("admin", mock_auth_check_current_password_last);
+    TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
+}
+
+void test_post_credentials_change_without_the_current_password_asks_for_it(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "No current_pass in the request: auth is told so");
+    LOG_MESSAGE();
+
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WRONG;
+    post_settings("{\"login\": \"operator\"}");
+
+    TEST_ASSERT_TRUE(mock_auth_check_current_password_last_was_null);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("admin", read_setting(KEY_LOGIN), "nothing may be written");
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_credentials_change_with_a_wrong_current_password_is_refused(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A wrong current password changes nothing");
+    LOG_MESSAGE();
+
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WRONG;
+    post_settings("{\"pass\": \"operator12\", \"current_pass\": \"guess\", \"hostname\": \"other\"}");
+
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("WB-MGE", read_setting(KEY_HOSTNAME), "the rest of the request is refused too");
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+    TEST_ASSERT_EQUAL_STRING("Current password is wrong", mock_json_utils_last_response_error());
+}
+
+void test_post_credentials_change_while_the_client_waits_says_how_long(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A client that has to wait is told for how long");
+    LOG_MESSAGE();
+
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WAIT;
+    mock_auth_check_current_password_wait = 8;
+    post_settings("{\"pass\": \"operator12\", \"current_pass\": \"admin\"}");
+
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_STRING("Too many failed login attempts", mock_json_utils_last_response_error());
+    TEST_ASSERT_EQUAL_INT(8, mock_json_utils_last_response_retry_after());
+}
+
+void test_post_other_settings_need_no_current_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Settings other than the credentials need no password");
+    LOG_MESSAGE();
+
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WRONG;
+    post_settings("{\"hostname\": \"my-device\", \"login\": \"admin\"}");
+
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_check_current_password_called);
+    TEST_ASSERT_EQUAL_STRING("my-device", read_setting(KEY_HOSTNAME));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1615,6 +1789,16 @@ int main(void)
     RUN_TEST(test_post_resending_the_stored_credentials_keeps_the_sessions);
     RUN_TEST(test_post_refused_credentials_change_keeps_the_sessions);
     RUN_TEST(test_post_other_settings_keep_the_sessions);
+
+    RUN_TEST(test_get_settings_never_returns_the_passwords);
+    RUN_TEST(test_get_settings_reports_an_unset_wifi_key);
+    RUN_TEST(test_get_settings_reports_an_open_access_point);
+    RUN_TEST(test_get_settings_leaves_out_an_unreadable_ap_key_source);
+    RUN_TEST(test_post_credentials_change_passes_the_current_password_on);
+    RUN_TEST(test_post_credentials_change_without_the_current_password_asks_for_it);
+    RUN_TEST(test_post_credentials_change_with_a_wrong_current_password_is_refused);
+    RUN_TEST(test_post_credentials_change_while_the_client_waits_says_how_long);
+    RUN_TEST(test_post_other_settings_need_no_current_password);
 
     return UNITY_END();
 }

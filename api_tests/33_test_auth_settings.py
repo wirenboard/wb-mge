@@ -541,9 +541,8 @@ def test_st03_password_empty_rejected(api):
     assert resp.json().get("success") is False, \
         "Empty password must be rejected by validate_password()"
 
-    # Confirm the password was not changed to empty string
-    settings = api.get_settings().json()
-    assert settings.get("pass") == WBMGEAPI.DEFAULT_PASSWORD, \
+    # GET /settings does not return the password; the session says the factory one is still set.
+    assert api.get_session().json().get("password_change_required") is True, \
         "Password must remain unchanged (equal to default) after rejecting empty password"
 
 
@@ -568,7 +567,7 @@ def test_st04_set_default_settings_restores_credentials(api):
         settings = api.get_settings().json()
         assert settings.get("login") == WBMGEAPI.DEFAULT_LOGIN, \
             f"Login must be reset to '{WBMGEAPI.DEFAULT_LOGIN}' after set_default_settings"
-        assert settings.get("pass") == WBMGEAPI.DEFAULT_PASSWORD, \
+        assert api.get_session().json().get("password_change_required") is True, \
             f"Password must be reset to '{WBMGEAPI.DEFAULT_PASSWORD}' after set_default_settings"
 
     finally:

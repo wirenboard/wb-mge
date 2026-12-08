@@ -491,6 +491,38 @@ esp_err_t auth_session_check_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const char *current_pass,
+                                                       uint32_t *wait_seconds)
+{
+    *wait_seconds = 0;
+    if (password_change_required()) {
+        return AUTH_CURRENT_PASS_OK;
+    }
+
+    uint8_t client[HTTP_PEER_ADDR_LEN] = {0};
+    (void)http_peer_get_addr(req, client);
+
+    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
+    bool have_pass = (setting_items_read(KEY_PASS, pass) == ESP_OK);
+
+    auth_current_pass_result_t result = AUTH_CURRENT_PASS_WRONG;
+    session_lock();
+    *wait_seconds = login_limiter_wait_seconds(client, auth_now_ms());
+    if (*wait_seconds > 0) {
+        result = AUTH_CURRENT_PASS_WAIT;
+    } else if (current_pass == NULL) {
+        result = AUTH_CURRENT_PASS_WRONG;     // not sent: not a guess, so not counted
+    } else if (have_pass && (strncmp(current_pass, pass, SETTING_ITEM_MAX_STR_LEN) == 0)) {
+        login_limiter_record_success(client);
+        result = AUTH_CURRENT_PASS_OK;
+    } else {
+        login_limiter_record_failure(client, auth_now_ms());
+        result = AUTH_CURRENT_PASS_WRONG;
+    }
+    session_unlock();
+    return result;
+}
+
 void auth_set_sessions_dropped_hook(auth_sessions_dropped_hook_t hook)
 {
     sessions_dropped_hook = hook;

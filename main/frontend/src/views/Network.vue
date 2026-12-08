@@ -50,6 +50,20 @@ const securityProtocol: WiFiSecuityProtocol[] = ['open', 'wpa2_psk', 'wpa3_psk']
 // Non-optional accessor used in the template; only rendered when !data.wifi_perm_disable (wifi is present)
 const wifiSettings = computed(() => data.value!.wifi as NonNullable<Settings['wifi']>);
 
+// The device never sends the network key back. The stored one is kept when the field is left
+// empty, unless there is none or it belongs to another network or another kind of security.
+const staPassRequired = computed(() =>
+  !wifiSettings.value.sta_pass_set
+  || wifiSettings.value.sta_ssid !== initData.value?.wifi?.sta_ssid
+  || wifiSettings.value.sta_auth !== initData.value?.wifi?.sta_auth
+);
+
+// Nor the access point key: the stored one is kept unless there is none yet.
+const apPassRequired = computed(() => !wifiSettings.value.ap_pass_set);
+const apPassIsFactory = computed(() =>
+  wifiSettings.value.ap_pass_source === 'efuse' || wifiSettings.value.ap_pass_source === 'mac'
+);
+
 const updateWifiSettings = async () => {
   const val: Partial<Settings['wifi']> = {
     mode: data.value!.wifi!.mode,
@@ -58,14 +72,22 @@ const updateWifiSettings = async () => {
   if (data.value!.wifi!.mode === 'ap') {
     val.ap_ssid = data.value!.wifi!.ap_ssid;
     val.ap_auth = data.value!.wifi!.ap_auth;
-    val.ap_pass = data.value!.wifi!.ap_auth === 'open' ? '' : data.value!.wifi!.ap_pass;
+    if (val.ap_auth === 'open') {
+      val.ap_pass = '';
+    } else if (data.value!.wifi!.ap_pass) {
+      val.ap_pass = data.value!.wifi!.ap_pass;
+    }
     val.ap_ip_static = data.value!.wifi!.ap_ip_static;
     val.ap_mask_static = data.value!.wifi!.ap_mask_static;
     val.ap_gw_static = data.value!.wifi!.ap_gw_static;
   } else if (data.value!.wifi!.mode === 'sta') {
     val.sta_ssid = data.value?.wifi?.sta_ssid;
     val.sta_auth = data.value!.wifi!.sta_auth;
-    val.sta_pass = val.sta_auth === 'open' ? '' : data.value!.wifi!.sta_pass;
+    if (val.sta_auth === 'open') {
+      val.sta_pass = '';
+    } else if (data.value!.wifi!.sta_pass) {
+      val.sta_pass = data.value!.wifi!.sta_pass;
+    }
     val.sta_dhcpc = data.value!.wifi!.sta_dhcpc;
 
     if (!val.sta_dhcpc) {
@@ -193,14 +215,15 @@ const addNetwork = () => {
                     <PasswordInput
                       id="ap_pass"
                       v-model="wifiSettings.ap_pass"
-                      required
-                      :placeholder="t('pass_placeholder')"
+                      :required="apPassRequired"
+                      :placeholder="t(apPassRequired ? 'pass_placeholder' : 'pass_unchanged_placeholder')"
                       pattern="[\x20-\x7E]{8,63}"
                       minlength="8"
                       maxlength="63"
                       name="ap_pass"
                       @input="(ev: Event) => onCustomValidation(ev, t('wrong_pass_pattern'))"
                     />
+                    <div v-if="apPassIsFactory && !wifiSettings.ap_pass" class="hint">{{ t('ap_pass_factory_hint') }}</div>
                   </div>
                 </template>
 
@@ -278,8 +301,8 @@ const addNetwork = () => {
                     <PasswordInput
                       id="sta_pass"
                       v-model="wifiSettings.sta_pass"
-                      required
-                      :placeholder="t('pass_placeholder')"
+                      :required="staPassRequired"
+                      :placeholder="t(staPassRequired ? 'pass_placeholder' : 'pass_unchanged_placeholder')"
                       pattern="[\x20-\x7E]{8,63}"
                       minlength="8"
                       maxlength="63"
@@ -357,6 +380,7 @@ const addNetwork = () => {
 <i18n>
 {
   "en": {
+    "ap_pass_factory_hint": "The factory password printed on the device label",
     "title": "Network",
     "crumbs": "Ethernet & Wi-Fi configuration",
 
@@ -378,6 +402,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Enter a string of 8–63 characters: Latin letters, numbers, spaces, and special characters"
   },
   "ru": {
+    "ap_pass_factory_hint": "Заводской пароль, напечатан на наклейке прибора",
     "title": "Сеть",
     "crumbs": "Настройка Ethernet и Wi-Fi",
 
@@ -399,6 +424,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Введите строку из 8–63 символов: латиница, цифры, пробелы и спецсимволы"
   },
   "kk": {
+    "ap_pass_factory_hint": "Құрылғы жапсырмасында басылған зауыттық құпиясөз",
     "title": "Желі",
     "crumbs": "Ethernet және Wi-Fi конфигурациясы",
 
@@ -420,6 +446,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "8–63 таңба енгізіңіз: латын әріптері, сандар, бос орындар және арнайы таңбалар"
   },
   "it": {
+    "ap_pass_factory_hint": "La password di fabbrica stampata sull'etichetta del dispositivo",
     "title": "Rete",
     "crumbs": "Configurazione Ethernet e Wi-Fi",
 
@@ -441,6 +468,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Inserisci una stringa di 8–63 caratteri: lettere latine, numeri, spazi e caratteri speciali"
   },
   "de": {
+    "ap_pass_factory_hint": "Das Werkspasswort vom Etikett des Geräts",
     "title": "Netzwerk",
     "crumbs": "Ethernet- und Wi-Fi-Konfiguration",
 

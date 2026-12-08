@@ -131,11 +131,9 @@ def test_password_change_flow(api):
     assert response.status_code == 200
     settings = response.json()
     original_login = settings.get("login", "admin")
-    original_password = settings.get("pass", "admin")
-
+    # GET /settings never carries the password; the suite runs with the factory one.
+    original_password = WBMGEAPI.DEFAULT_PASSWORD
     new_password = "NewTestPass123"
-    if new_password == original_password:
-        new_password = "AnotherPass456"
 
     try:
         response = api.update_settings({"pass": new_password})
@@ -145,10 +143,8 @@ def test_password_change_flow(api):
 
         response = api.get_settings()
         assert response.status_code == 200
-        stored = response.json().get("pass", "")
-        assert stored == new_password, \
-            f"New password not stored: expected '{new_password}', got '{stored}'"
-        print("✓ New password reflected in GET /settings")
+        assert "pass" not in response.json(), "GET /settings must not return the password"
+        print("✓ New password not returned by GET /settings")
 
         response = api.logout()
         assert response.status_code == 200

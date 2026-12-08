@@ -24,6 +24,19 @@ esp_err_t auth_session_check_handler(httpd_req_t *req);
 // a day after its login, on logout, when ten newer logins push it out, or when it is dropped below.
 bool auth_middleware_check(httpd_req_t *req);
 
+typedef enum {
+    AUTH_CURRENT_PASS_OK,
+    AUTH_CURRENT_PASS_WRONG,
+    AUTH_CURRENT_PASS_WAIT,
+} auth_current_pass_result_t;
+
+// Checks the current password a request that changes the login or the password has to carry
+// (current_pass may be NULL: not sent). Not needed while the password is the factory one, which
+// everybody knows anyway. A wrong password counts as a failed login of the client, and a client
+// that has to wait is refused whatever it sends, *wait_seconds then saying for how long.
+auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const char *current_pass,
+                                                       uint32_t *wait_seconds);
+
 // Called after sessions were dropped, outside the module's lock: whatever was opened by a session
 // that may be gone (the sniffer WebSocket) is closed there.
 typedef void (*auth_sessions_dropped_hook_t)(void);

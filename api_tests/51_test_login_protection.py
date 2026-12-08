@@ -71,7 +71,6 @@ def test_api_keeps_working_with_the_factory_password(api):
     # password (production test, OTA from make) must not lose the API.
     resp = api.get_settings()
     assert resp.status_code == 200
-    assert resp.json().get("pass") == WBMGEAPI.DEFAULT_PASSWORD
 
 
 def test_refused_login_says_nothing_about_the_password(api):
@@ -84,7 +83,7 @@ def test_password_shorter_than_8_characters_is_refused(api):
     resp = api.update_settings({"pass": "short12"})
     assert resp.status_code == 200
     assert resp.json().get("success") is False
-    assert api.get_settings().json().get("pass") == WBMGEAPI.DEFAULT_PASSWORD
+    assert api.get_session().json() == {"password_change_required": True}
 
 
 def test_password_equal_to_the_login_is_refused(api):
@@ -93,14 +92,14 @@ def test_password_equal_to_the_login_is_refused(api):
     body = resp.json()
     assert body.get("success") is False
     assert body.get("error") == PASS_EQUALS_LOGIN_ERROR
-    settings = api.get_settings().json()
-    assert settings.get("login") == WBMGEAPI.DEFAULT_LOGIN, "nothing may be written"
-    assert settings.get("pass") == WBMGEAPI.DEFAULT_PASSWORD
+    assert api.get_settings().json().get("login") == WBMGEAPI.DEFAULT_LOGIN, "nothing may be written"
+    assert api.get_session().json() == {"password_change_required": True}
 
 
 def test_resending_the_stored_password_with_other_settings_is_accepted(api):
-    # The System page resends the password with every save of its form; the factory one is below
-    # the length rule and repeats the login, and must still not block the rest of the form.
+    # Clients written for older firmware resend the password with the rest of the settings, as the
+    # System page then did with every save of its form; the factory one is below the length rule
+    # and repeats the login, and must still not block the rest of the settings.
     snapshot = api.get_settings().json()
     resp = api.update_settings({
         "login": WBMGEAPI.DEFAULT_LOGIN,
@@ -124,8 +123,9 @@ def test_new_password_clears_the_requirement_and_the_factory_one_cannot_come_bac
         assert data.get("auth") is True
         assert data.get("password_change_required") is False
 
-        resp = api.update_settings({"pass": WBMGEAPI.DEFAULT_PASSWORD})
+        resp = api.update_settings({"pass": WBMGEAPI.DEFAULT_PASSWORD, "current_pass": NEW_PASSWORD})
         assert resp.json().get("success") is False, "the factory password must not be settable again"
+        assert resp.json().get("error") != "Current password is wrong", resp.text
     finally:
         _restore_factory_credentials(api, snapshot)
 

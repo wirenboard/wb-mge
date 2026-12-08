@@ -7,7 +7,10 @@
     * change:   a new web interface password must be 8 to 31 characters and differ from the login, so the factory password cannot be set again; resending the stored password unchanged is still accepted
     * change:   after 5 failed logins in a row a client has to wait before its next attempt, 1 s at first and twice as long after every further failure, up to 60 s; POST /auth then refuses even the right password and reports the seconds left in retry_after
     * change:   a web interface session ends a day after its login, a change of the login or the password ends every other session and a factory reset of the settings ends all of them, closing the sniffer WebSocket as well; the session id is 128 random bits instead of 32
-    * improve:  QEMU e2e tests for the JSON nesting and login size limits, the Host check, the login protection and the sessions; host unit tests for the login size limit, the Host check, the allowed_hosts validator, the login limiter, the password rules and the sessions
+    * change:   GET /settings no longer returns the web interface password and the Wi-Fi passwords, only wifi.ap_pass_set and wifi.sta_pass_set saying whether the latter are set and wifi.ap_pass_source saying where the access point password comes from — efuse, mac or user; a POST /settings without a password keeps the stored one, the web interface leaves the password fields empty unless the password is to be changed, and a settings file downloaded from it carries no passwords
+    * change:   a change of the login or the password needs the current password — current_pass in POST /settings, a new field on the System page — unless the factory password is still set; a wrong one counts as a failed login
+    * change:   JSON answers carry Cache-Control: no-store
+    * improve:  QEMU e2e tests for the JSON nesting and login size limits, the Host check, the login protection, the sessions and the passwords in the settings; host unit tests for the login size limit, the Host check, the allowed_hosts validator, the login limiter, the password rules, the sessions, the passwords in the settings and the Cache-Control header
 
 2026-11-13 Andrey Spiryakin <andrey.spiryakin@wirenboard.com>
     * version:  1.3.3

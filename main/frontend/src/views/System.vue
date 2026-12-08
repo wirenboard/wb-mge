@@ -9,7 +9,7 @@ import { useInfo } from '@/common/info';
 import { SettingsRefreshError, useSettings } from '@/common/settings';
 import { useUptime } from '@/common/uptime';
 import Switch from '@/components/Switch.vue';
-import type { CommandResponse, UpdateChannel } from '@/common/types';
+import type { CommandResponse, DeepPartial, Settings, UpdateChannel } from '@/common/types';
 import Button from '@/components/Button.vue';
 import Configuration from '@/components/Configuration.vue';
 import InfoRow from '@/components/InfoRow.vue';
@@ -231,13 +231,30 @@ const cmd = async (command: string, confirmText?: string) => {
   }, 3500);
 };
 
-const updateInterface = () => {
-  if (isChanged(['login', 'pass', 'web_port'])) {
-    updateSettings({
+// The device never sends the password back, so the field starts empty and only a typed one is new.
+const newPasswordEntered = computed(() => !!settings.value?.pass);
+const changesCredentials = computed(() => isChanged(['login']) || newPasswordEntered.value);
+const currentPassword = ref('');
+
+const updateInterface = async () => {
+  if (isChanged(['login', 'web_port']) || newPasswordEntered.value) {
+    const json: DeepPartial<Settings> = {
       login: settings.value!.login,
-      pass: settings.value!.pass,
       web_port: settings.value!.web_port,
-    });
+    };
+    if (newPasswordEntered.value) {
+      json.pass = settings.value!.pass;
+    }
+    if (changesCredentials.value) {
+      json.current_pass = currentPassword.value;
+    }
+    try {
+      await updateSettings(json);
+      currentPassword.value = '';
+    } catch (err) {
+      // updateSettings() has already told the user why; the fields stay as typed for a retry.
+      console.error('Failed to save the web interface settings', err);
+    }
   }
   changeLang(language.value);
 };
@@ -355,13 +372,13 @@ const updateInterface = () => {
         <!-- Web interface card moved to the top of the right column -->
         <section class="card">
           <form
-            :autocomplete="isChanged(['login', 'pass']) ? 'on' : 'off'"
+            :autocomplete="changesCredentials ? 'on' : 'off'"
             @submit.prevent="updateInterface">
             <div class="card-header">
               <div class="title">{{ t('interface') }}</div>
               <Button
                 type="submit"
-                :disabled="!isChanged(['login', 'pass', 'web_port']) && language === locale"
+                :disabled="!isChanged(['login', 'web_port']) && !newPasswordEntered && language === locale"
               >
                 {{ t('save') }}
               </Button>
@@ -390,15 +407,26 @@ const updateInterface = () => {
                 <PasswordInput
                   id="new-password"
                   v-model="settings!.pass"
-                  :placeholder="t('pass_placeholder')"
-                  :autocomplete="isChanged(['pass']) ? 'new-password' : 'off'"
+                  :placeholder="t('pass_unchanged_placeholder')"
+                  :autocomplete="newPasswordEntered ? 'new-password' : 'off'"
                   name="new-password"
                   pattern="^[\x20-\x7E]+$"
                   minlength="8"
                   maxlength="31"
-                  required
                   @input="(ev: Event) => onCustomValidation(ev, t('wrong_password_pattern'))"
                 />
+              </div>
+              <div v-if="changesCredentials" class="field">
+                <label for="current-password">{{ t('current_password') }}</label>
+                <PasswordInput
+                  id="current-password"
+                  v-model="currentPassword"
+                  name="current-password"
+                  autocomplete="current-password"
+                  maxlength="31"
+                  required
+                />
+                <div class="hint">{{ t('current_password_hint') }}</div>
               </div>
               <div class="field">
                 <label for="language">{{ t('language') }}</label>
@@ -610,6 +638,8 @@ const updateInterface = () => {
     "support": "Support",
     "website": "Buy devices",
     "wrong_username_pattern": "Use only Latin letters, numbers, hyphens, and underscores",
+    "current_password": "Current password",
+    "current_password_hint": "Needed to change the username or the password",
     "wrong_password_pattern": "8 to 31 characters: Latin letters, numbers, spaces, and special characters",
     "heap_info": "Heap used(hwm)/all",
     "kb": "KB",
@@ -678,6 +708,8 @@ const updateInterface = () => {
     "support": "Техподдержка",
     "website": "Купить устройства",
     "wrong_username_pattern": "Используйте только латиницу, цифры, дефисы и нижние подчеркивания",
+    "current_password": "Текущий пароль",
+    "current_password_hint": "Нужен, чтобы сменить имя пользователя или пароль",
     "wrong_password_pattern": "От 8 до 31 символа: латиница, цифры, пробелы и спецсимволы",
     "heap_info": "Память свободная(минимум)/всего",
     "kb": "КБ",
@@ -746,6 +778,8 @@ const updateInterface = () => {
     "support": "Қолдау",
     "website": "Құрылғыларды сатып алу",
     "wrong_username_pattern": "Тек латын әріптері, сандар, дефис және астыңғы сызықша қолданыңыз",
+    "current_password": "Ағымдағы құпиясөз",
+    "current_password_hint": "Пайдаланушы атын немесе құпиясөзді өзгерту үшін қажет",
     "wrong_password_pattern": "8-ден 31-ге дейін таңба: латын әріптері, сандар, бос орындар және арнайы таңбалар",
     "heap_info": "Жад своб(мин)/барлығы",
     "kb": "КБ",
@@ -814,6 +848,8 @@ const updateInterface = () => {
     "support": "Supporto",
     "website": "Acquista dispositivi",
     "wrong_username_pattern": "Usa solo lettere latine, numeri, trattini e underscore",
+    "current_password": "Password attuale",
+    "current_password_hint": "Necessaria per cambiare il nome utente o la password",
     "wrong_password_pattern": "Da 8 a 31 caratteri: lettere latine, numeri, spazi e caratteri speciali",
     "heap_info": "Heap lib(min)/tot",
     "kb": "KB",
@@ -882,6 +918,8 @@ const updateInterface = () => {
     "support": "Support",
     "website": "Geräte kaufen",
     "wrong_username_pattern": "Nur lateinische Buchstaben, Zahlen, Bindestriche und Unterstriche verwenden",
+    "current_password": "Aktuelles Passwort",
+    "current_password_hint": "Erforderlich, um den Benutzernamen oder das Passwort zu ändern",
     "wrong_password_pattern": "8 bis 31 Zeichen: lateinische Buchstaben, Zahlen, Leerzeichen und Sonderzeichen",
     "heap_info": "Heap frei(Min)/ges",
     "kb": "KB",

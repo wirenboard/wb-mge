@@ -419,9 +419,19 @@ paths:
   /settings:
     get:
       summary: Get all device settings
+      description: >-
+        No password is returned: neither the web interface one (pass) nor the Wi-Fi ones
+        (wifi.ap_pass, wifi.sta_pass). wifi.ap_pass_set and wifi.sta_pass_set say whether the Wi-Fi
+        ones are set, wifi.ap_pass_source where the access point one comes from. Like every JSON
+        answer of the device, the response carries Cache-Control: no-store.
       responses:
         '200':
           description: Settings
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
           content:
             application/json:
               schema:
@@ -442,6 +452,10 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
     post:
       summary: Update device settings
+      description: >-
+        A field left out of the request keeps its stored value; this is how a client keeps a
+        password it cannot read back. A request that changes the login or the password has to carry
+        the current password in current_pass, unless the factory password is still set.
       requestBody:
         required: true
         content:
@@ -458,6 +472,20 @@ paths:
                 properties:
                   success:
                     type: boolean
+                  error:
+                    type: string
+                    description: >-
+                      Why the request was refused (success: false). "Current password is wrong": the
+                      request changes the login or the password and current_pass is missing or
+                      wrong; a wrong one counts as a failed login of the client. "Too many failed
+                      login attempts": the client has to wait before its next attempt, see
+                      retry_after.
+                  retry_after:
+                    type: integer
+                    minimum: 1
+                    description: >-
+                      Seconds the client has to wait, with the error "Too many failed login
+                      attempts". The wait is the one POST /auth applies.
                   warnings:
                     type: array
                     description: >-
@@ -1592,10 +1620,28 @@ components:
           description: "Access point SSID, 1-31 printable ASCII characters"
         ap_pass:
           type: string
-          minLength: 8
+          writeOnly: true
+          minLength: 0
           maxLength: 63
-          pattern: '^[ -~]+$'
-          description: "WPA password, 8-63 printable ASCII characters"
+          pattern: '^[ -~]*$'
+          description: >-
+            WPA password, 8-63 printable ASCII characters; empty for an open access point. Never
+            returned by GET /settings: see ap_pass_set and ap_pass_source. Leave it out of a POST to
+            keep the stored one.
+        ap_pass_set:
+          type: boolean
+          readOnly: true
+          description: "Whether an access point password is set. Ignored in a POST."
+        ap_pass_source:
+          type: string
+          readOnly: true
+          enum: [efuse, mac, user]
+          description: >-
+            Where the access point password comes from: efuse, the factory password from eFuse
+            printed on the device label; mac, the one derived from the MAC address on devices
+            without a password in eFuse; user, any other, the empty one of an open access point
+            included. A password set equal to a factory one is reported as that one. Ignored in a
+            POST.
         sta_ssid:
           type: string
           minLength: 0
@@ -1604,10 +1650,17 @@ components:
           description: "Station network SSID, 0-31 printable ASCII characters. Empty means no station network is configured — this is the factory default and is accepted on write"
         sta_pass:
           type: string
+          writeOnly: true
           minLength: 0
           maxLength: 63
           pattern: '^[ -~]*$'
-          description: "WPA password, printable ASCII characters"
+          description: >-
+            WPA password, printable ASCII characters; empty for an open network. Never returned by
+            GET /settings: see sta_pass_set. Leave it out of a POST to keep the stored one.
+        sta_pass_set:
+          type: boolean
+          readOnly: true
+          description: "Whether a station Wi-Fi password is set. Ignored in a POST."
         ap_ip_static:
           type: string
           format: ipv4
@@ -1648,9 +1701,12 @@ components:
           minLength: 1
           maxLength: 32
           pattern: '^[a-zA-Z0-9_-]+$'
-          description: "Username, alphanumeric, underscore and hyphen"
+          description: |
+            Username, alphanumeric, underscore and hyphen. Changing it needs current_pass, unless
+            the factory password is still set.
         pass:
           type: string
+          writeOnly: true
           minLength: 8
           maxLength: 31
           pattern: '^[ -~]*$'
@@ -1660,6 +1716,14 @@ components:
             latter). The factory password "admin" is therefore never accepted as a new one. Sending
             the stored password back unchanged is accepted as it is, whatever its length, and the
             login may change while the password is still the factory one, back to "admin" included.
+            Never returned by GET /settings. Changing it needs current_pass, unless the factory
+            password is still set.
+        current_pass:
+          type: string
+          writeOnly: true
+          description: |
+            The password set now. Needed only when the request changes the login or the password
+            and the password is not the factory one; ignored otherwise and never stored.
         wifi:
           $ref: '#/components/schemas/WiFiSettings'
         ethernet:

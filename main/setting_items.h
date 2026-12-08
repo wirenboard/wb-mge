@@ -76,6 +76,11 @@
 #define WIFI_AUTH_WPA2_PSK_STR      "wpa2_psk"
 #define WIFI_AUTH_WPA3_PSK_STR      "wpa3_psk"
 
+// Where the stored access point password comes from
+#define AP_PASS_SOURCE_EFUSE_STR    "efuse"     // the factory one from eFuse, printed on the label
+#define AP_PASS_SOURCE_MAC_STR      "mac"       // the one derived from the MAC on devices without it
+#define AP_PASS_SOURCE_USER_STR     "user"      // any other, the empty one of an open network too
+
 // UART stop bits
 #define UART_STOP_BITS_1_STR        "1"
 #define UART_STOP_BITS_1_5_STR      "1.5"
@@ -171,6 +176,10 @@ const char *setting_items_get_default_value(const char *key);
 // Type introspection functions
 setting_item_type_t setting_items_get_type(const char *key);
 const char *setting_items_type_to_string(setting_item_type_t type);
+
+// Where the access point password in use comes from: one of AP_PASS_SOURCE_*_STR, or NULL before
+// setting_items_init(). The production test checks with it that a device uses the password from eFuse.
+const char *setting_items_ap_pass_source(void);
 
 // Validate a setting value without writing to NVS.
 // Returns ESP_OK if valid (or no validator), ESP_ERR_INVALID_ARG if validation fails,

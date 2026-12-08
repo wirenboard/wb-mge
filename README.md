@@ -619,6 +619,20 @@ A new password is 8 to 31 printable ASCII characters and differs from the login,
 be set again; only a factory reset of the settings (the Config button or the
 `set_default_settings` command) brings it back.
 
+Changing the login or the password needs the current password: the System page asks for it, and
+the API takes it in `current_pass` of `POST /settings`. It is not needed while the factory password
+is set. A wrong current password counts as a failed login.
+
+`GET /settings` returns no passwords: neither that of the web interface nor those of the Wi-Fi
+access point and of the Wi-Fi network the device joins. `wifi.ap_pass_set` and `wifi.sta_pass_set`
+say whether the Wi-Fi ones are set, and `wifi.ap_pass_source` where the access point one comes
+from: `efuse` for the factory password from eFuse, the one on the device label; `mac` for the one
+derived from the MAC address on early devices without it; `user` for any other. A `POST /settings`
+without a password keeps the stored one, so the password fields of the web interface stay empty
+unless the password is to be changed. A settings file downloaded from the web interface carries no
+passwords, and uploading one keeps the passwords set on the device. JSON answers carry
+`Cache-Control: no-store`, so browsers do not keep them.
+
 Password guessing is slowed down for every client address separately: after 5 failed logins in a
 row the next attempt is possible after 1 s, and every further failure doubles the wait, up to 60 s.
 During the wait `POST /auth` refuses even the right password and says in `retry_after` how many

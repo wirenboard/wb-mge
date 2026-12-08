@@ -101,13 +101,65 @@ static const setting_mapping_t rs485_bridge_mappings[] = {
     {"modbus", "bridge_modbus"},
 };
 
+// Secrets the API takes but never gives back, so that a stolen session or a page reading the API
+// does not learn them. Where the client needs to know whether one is set, a flag says so instead,
+// and where it needs to know which one is set, the source of the stored value.
+typedef struct {
+    const char *setting_key;
+    const char *set_flag_json_key;          // NULL: no flag
+    const char *source_json_key;            // NULL: no source
+    const char *(*read_source)(void);       // NULL when it cannot be read
+} write_only_setting_t;
+
+static const write_only_setting_t write_only_settings[] = {
+    {KEY_PASS, NULL, NULL, NULL},           // always set; the factory one is reported by GET /session
+    {KEY_STA_PASS, "sta_pass_set", NULL, NULL},
+    {KEY_AP_PASS, "ap_pass_set", "ap_pass_source", setting_items_ap_pass_source},
+};
+
+#define ERROR_CURRENT_PASS_WRONG    "Current password is wrong"
+#define ERROR_TOO_MANY_ATTEMPTS     "Too many failed login attempts"
+
 static esp_err_t add_rs485_settings_to_json(cJSON *parent);
 static bool validate_setting_from_json(cJSON *item, const char *setting_key);
 static bool nvs_str_equals(const char *nvs_key, const char *expected);
 static bool settings_request_changes_credentials(cJSON *request_json);
 
+static const write_only_setting_t *find_write_only_setting(const char *setting_key)
+{
+    for (size_t i = 0; i < ARRAY_SIZE(write_only_settings); i++) {
+        if (strcmp(write_only_settings[i].setting_key, setting_key) == 0) {
+            return &write_only_settings[i];
+        }
+    }
+    return NULL;
+}
+
+static bool add_write_only_setting_to_json(cJSON *parent, const write_only_setting_t *setting)
+{
+    if (setting->set_flag_json_key != NULL) {
+        char value[SETTING_ITEM_MAX_STR_LEN] = { 0 };
+        bool is_set = (setting_items_read(setting->setting_key, value) == ESP_OK) && (value[0] != '\0');
+        if (cJSON_AddBoolToObject(parent, setting->set_flag_json_key, is_set) == NULL) {
+            return false;
+        }
+    }
+    if (setting->source_json_key != NULL) {
+        const char *source = setting->read_source();
+        if ((source == NULL) || (cJSON_AddStringToObject(parent, setting->source_json_key, source) == NULL)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Helper function to add setting to JSON using automatic type detection
 static bool add_setting_to_json(cJSON *parent, const char *setting_key, const char *json_key) {
+    const write_only_setting_t *write_only = find_write_only_setting(setting_key);
+    if (write_only != NULL) {
+        return add_write_only_setting_to_json(parent, write_only);
+    }
+
     setting_item_type_t type = setting_items_get_type(setting_key);
 
     switch (type) {
@@ -286,10 +338,10 @@ static bool validate_group_settings(cJSON *group_json, const setting_mapping_t *
     return true;
 }
 
-// The System page resends the password with every save of its form, and a password set before the
-// current rules (shorter than 8 characters, or the factory one) would then fail them and block the
-// port or login change it came with. Resending the stored password changes nothing, so it is
-// neither validated nor written.
+// Clients written for older firmware resend the password with the rest of the settings, as the
+// System page then did with every save of its form, and a password set before the current rules
+// (shorter than 8 characters, or the factory one) would then fail them and block the settings it
+// came with. Resending the stored password changes nothing, so it is neither validated nor written.
 static bool is_unchanged_password(const setting_mapping_t *mapping, cJSON *item)
 {
     if ((strcmp(mapping->setting_key, KEY_PASS) != 0) || !cJSON_IsString(item)) {
@@ -391,7 +443,7 @@ static bool validate_credentials(cJSON *request_json)
 }
 
 // True when the request carries a login or a password other than the stored one; resending the
-// stored values, as the System page does with every save of its form, changes nothing.
+// stored values, as the System page does with the login on every save of its form, changes nothing.
 static bool settings_request_changes_credentials(cJSON *request_json)
 {
     cJSON *login_item = cJSON_GetObjectItem(request_json, "login");
@@ -1064,6 +1116,33 @@ esp_err_t settings_post_handler(httpd_req_t *req)
 
     // Read before the write makes the request and the stored values equal.
     bool changes_credentials = settings_request_changes_credentials(request_json);
+
+    // A session alone does not let anybody change the login or the password: a stolen one would
+    // otherwise lock the owner out. The current password is needed, and a wrong one counts as a
+    // failed login of the client.
+    if (changes_credentials) {
+        cJSON *current_pass = cJSON_GetObjectItem(request_json, "current_pass");
+        uint32_t wait_seconds = 0;
+        auth_current_pass_result_t check = auth_check_current_password(
+            req, cJSON_IsString(current_pass) ? current_pass->valuestring : NULL, &wait_seconds);
+        if (check != AUTH_CURRENT_PASS_OK) {
+            ESP_LOGW(TAG, "Credentials change refused: the current password was not confirmed");
+            cJSON *refusal = cJSON_CreateObject();
+            if (refusal == NULL) {
+                json_utils_cleanup(request_json, NULL);
+                return json_utils_send_error(req, "Failed to create response");
+            }
+            cJSON_AddBoolToObject(refusal, "success", false);
+            if (check == AUTH_CURRENT_PASS_WAIT) {
+                cJSON_AddStringToObject(refusal, "error", ERROR_TOO_MANY_ATTEMPTS);
+                cJSON_AddNumberToObject(refusal, "retry_after", wait_seconds);
+            } else {
+                cJSON_AddStringToObject(refusal, "error", ERROR_CURRENT_PASS_WRONG);
+            }
+            json_utils_send_response(req, request_json, refusal);
+            return ESP_OK;
+        }
+    }
 
     cJSON *response_json = NULL;
     esp_err_t result = settings_process_request_json(request_json, &response_json);

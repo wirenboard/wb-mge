@@ -42,7 +42,11 @@ static const setting_storage_iface_t nvs_storage_iface = {
     .erase_key = nvs_erase_str,
 };
 
-static bool password_generated = false;
+// The factory access point passwords, read once: neither changes while the device runs. An empty
+// eFuse one means the eFuse holds no usable password.
+static char efuse_ap_pass[WIFI_PASS_BUFFER_SIZE] = {0};
+static char mac_ap_pass[WIFI_PASS_BUFFER_SIZE] = {0};
+static bool factory_ap_passes_read = false;
 static bool hostname_generated = false;
 
 // Try to read default WiFi password from eFuse
@@ -89,8 +93,8 @@ static void generate_mac_based_password(char *password_buf, size_t buf_size)
         if (ret >= buf_size) {
             ESP_LOGW(TAG, "Generated password was truncated");
         }
-        ESP_LOGD(TAG, "Generated AP password from MAC: %02X:%02X:%02X:%02X:%02X:%02X -> %s",
-                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], password_buf);
+        ESP_LOGD(TAG, "Generated AP password from MAC: %02X:%02X:%02X:%02X:%02X:%02X",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     } else {
         // Fallback to default if MAC read fails
         strncpy(password_buf, "wirenboard", buf_size - 1);
@@ -99,29 +103,52 @@ static void generate_mac_based_password(char *password_buf, size_t buf_size)
     }
 }
 
+static void read_factory_ap_passes(void)
+{
+    // MAC-based password maximum length is 10, eFuse - 12, so we compare against the larger size
+    static_assert(sizeof(efuse_ap_pass) > WIFI_PASS_EFUSE_MAX_LEN, "buffer is too small for eFuse WiFi password");
+
+    if (factory_ap_passes_read) {
+        return;
+    }
+    if (!read_wifi_pass_from_efuse(efuse_ap_pass)) {
+        efuse_ap_pass[0] = '\0';
+    }
+    generate_mac_based_password(mac_ap_pass, sizeof(mac_ap_pass));
+    factory_ap_passes_read = true;
+}
+
 // Get dynamic default AP password
 // Priority: 1. From eFuse (factory programmed)
 //           2. MAC-based generation (backward compatibility)
 static const char *get_dynamic_ap_pass_default(void)
 {
-    static char generated_password[WIFI_PASS_BUFFER_SIZE] = {0};
-
-    // MAC-based password maximum length is 10, eFuse - 12, so we compare against the larger size
-    static_assert(sizeof(generated_password) > WIFI_PASS_EFUSE_MAX_LEN, "buffer is too small for eFuse WiFi password");
-
-    if (!password_generated) {
-        // Try to read default WiFi password from eFuse first
-        if (read_wifi_pass_from_efuse(generated_password)) {
-            ESP_LOGD(TAG, "Using default WiFi password from eFuse");
-        } else {
-            // Fall back to MAC-based generation for backward compatibility
-            ESP_LOGD(TAG, "Using MAC-based WiFi password (backward compatibility)");
-            generate_mac_based_password(generated_password, WIFI_PASS_BUFFER_SIZE);
-        }
-        password_generated = true;
+    read_factory_ap_passes();
+    if (efuse_ap_pass[0] != '\0') {
+        ESP_LOGD(TAG, "Using default WiFi password from eFuse");
+        return efuse_ap_pass;
     }
+    ESP_LOGD(TAG, "Using MAC-based WiFi password (backward compatibility)");
+    return mac_ap_pass;
+}
 
-    return generated_password;
+// The stored password is compared with the factory ones instead of keeping a record of where it came
+// from: it is right for the devices already in use as well. A password the user set equal to one of
+// them is reported as that one, which it is.
+const char *setting_items_ap_pass_source(void)
+{
+    char stored[SETTING_ITEM_MAX_STR_LEN] = {0};
+    if (setting_items_read(KEY_AP_PASS, stored) != ESP_OK) {
+        return NULL;
+    }
+    read_factory_ap_passes();
+    if ((efuse_ap_pass[0] != '\0') && (strncmp(stored, efuse_ap_pass, sizeof(stored)) == 0)) {
+        return AP_PASS_SOURCE_EFUSE_STR;
+    }
+    if (strncmp(stored, mac_ap_pass, sizeof(stored)) == 0) {
+        return AP_PASS_SOURCE_MAC_STR;
+    }
+    return AP_PASS_SOURCE_USER_STR;
 }
 
 // Generate dynamic hostname from MAC address
@@ -668,7 +695,7 @@ const char *setting_items_type_to_string(setting_item_type_t type)
 #ifdef __unittest_env__
     void setting_items_reset(void)
     {
-        password_generated = false;
+        factory_ap_passes_read = false;
         hostname_generated = false;
     }
 #endif

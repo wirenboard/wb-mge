@@ -35,6 +35,9 @@
  * SYS-I-015 — the device name card shows the allowed names; the field's pattern accepts what the
  *              firmware's validator accepts and refuses URLs, ports, underscores and empty labels.
  * SYS-I-016 — saving the device name card sends the allowed names together with the hostname.
+ * SYS-I-017 — the password field starts empty (the device never sends the password); typing a new
+ *              one asks for the current password and sends both.
+ * SYS-I-018 — saving only the port sends neither password and asks for none.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -79,7 +82,6 @@ const makeSettings = (): Partial<Settings> => ({
   update_channel: 'stable',
   hostname: 'wb-mge',
   login: 'admin',
-  pass: '',
   web_port: 80,
   allowed_hosts: 'mge.lab.example',
   vout: true,
@@ -91,6 +93,7 @@ const infoRef = ref<Partial<Info>>(makeInfo('1.0.0'));
 const settingsRef = ref<Partial<Settings>>(makeSettings());
 const savedSettingsRef = ref<Partial<Settings>>(makeSettings());
 const updateSettingsMock = vi.fn();
+const isChangedMock = vi.fn<(fields: string[]) => boolean>(() => false);
 const partialRefreshMock = vi.fn();
 const showAlertMock = vi.fn();
 
@@ -109,7 +112,7 @@ vi.mock('@/common/settings', () => ({
   useSettings: () => ({
     data: settingsRef,
     initData: savedSettingsRef,
-    isChanged: () => false,
+    isChanged: (fields: string[]) => isChangedMock(fields),
     isLoading: ref(false),
     partialRefresh: partialRefreshMock,
     updateSettings: updateSettingsMock,
@@ -233,6 +236,7 @@ beforeEach(() => {
   settingsRef.value = makeSettings();
   savedSettingsRef.value = makeSettings();
   updateSettingsMock.mockReset().mockResolvedValue(undefined);
+  isChangedMock.mockReset().mockImplementation(() => false);
   partialRefreshMock.mockReset().mockResolvedValue(undefined);
   showAlertMock.mockReset();
   vi.mocked(api).mockReset().mockResolvedValue({});
@@ -595,6 +599,48 @@ describe('System.vue — allowed names', () => {
       expect(pattern.test(value), value).toBe(false);
     }
     expect(wrapper.text()).toContain('Allowed names');
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-017: a new password needs the current one, and both are sent', async () => {
+    stubManifest(manifest);
+    const wrapper = await mountSystem();
+
+    const password = wrapper.find('#new-password').element as HTMLInputElement;
+    expect(password.value).toBe('');
+    expect(password.required).toBe(false);
+    expect(wrapper.find('#current-password').exists()).toBe(false);
+
+    await wrapper.find('#new-password').setValue('operator12');
+    expect(wrapper.find('#current-password').exists()).toBe(true);
+    expect((wrapper.find('#current-password').element as HTMLInputElement).required).toBe(true);
+
+    await wrapper.find('#current-password').setValue('old-password');
+    await wrapper.find('#new-password').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+
+    expect(updateSettingsMock).toHaveBeenCalledWith({
+      login: 'admin',
+      web_port: 80,
+      pass: 'operator12',
+      current_pass: 'old-password',
+    });
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-018: saving only the port sends no password', async () => {
+    stubManifest(manifest);
+    settingsRef.value = { ...makeSettings(), web_port: 8080 };
+    isChangedMock.mockImplementation((fields: string[]) => fields.includes('web_port'));
+    const wrapper = await mountSystem();
+
+    expect(wrapper.find('#current-password').exists()).toBe(false);
+    await wrapper.find('#new-password').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+
+    expect(updateSettingsMock).toHaveBeenCalledWith({ login: 'admin', web_port: 8080 });
 
     wrapper.unmount();
   });

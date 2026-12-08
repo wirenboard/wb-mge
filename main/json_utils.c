@@ -78,6 +78,8 @@ void json_utils_send_response(httpd_req_t *req, cJSON *req_json, cJSON *resp_jso
     }
 
     httpd_resp_set_type(req, "application/json");
+    // Answers carry settings and device state, some of them secret: nothing may keep a copy.
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_sendstr(req, json_str);
 
     free(json_str);
