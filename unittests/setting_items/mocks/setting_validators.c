@@ -177,3 +177,8 @@ bool validate_wifi_password(const char *value)
     mock_validate_wifi_password_called = true;
     return true;
 }
+
+bool validate_allowed_hosts(const char *value)
+{
+    return (value != NULL);
+}

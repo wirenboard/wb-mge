@@ -18,6 +18,7 @@ AUX_SRC += $(UNITTEST_DIR)/mocks/freertos/task.c
 AUX_SRC += $(UNITTEST_DIR)/mocks/malloc.c
 AUX_SRC += $(UNITTEST_DIR)/mocks/esp_timer.c
 AUX_SRC += $(UNITTEST_DIR)/call_sequence.c
+AUX_SRC += $(UNITTEST_DIR)/mocks/http_server_register.c
 
 # Include directories (order matters: mocks first to override ESP-IDF headers)
 INC += mocks

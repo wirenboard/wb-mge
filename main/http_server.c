@@ -1,4 +1,6 @@
 #include "http_server.h"
+#include "http_server_register.h"
+#include "host_check.h"
 #include "auth.h"
 #include "wifi_scan.h"
 #include "settings_manager.h"
@@ -69,6 +71,126 @@ static httpd_config_t httpd_current_config = {0};
 static char s_etag_html[ETAG_BUF_SIZE] = {0};
 static char s_etag_js[ETAG_BUF_SIZE]   = {0};
 static char s_etag_css[ETAG_BUF_SIZE]  = {0};
+
+#define HTTP_SERVER_MISDIRECTED_STATUS      "421 Misdirected Request"
+#define HTTP_SERVER_MISDIRECTED_TYPE        "text/plain; charset=utf-8"
+#define HTTP_SERVER_MISDIRECTED_BODY_SIZE   1024
+
+// What a person sees in the browser after opening the device by a name it does not answer to. It
+// names neither the device nor its address: a rebound page reads this reply too.
+#define HTTP_SERVER_MISDIRECTED_FORMAT \
+    "421 Misdirected Request\n" \
+    "\n" \
+    "Прибор не принимает запросы на имя «%s».\n" \
+    "Откройте веб-интерфейс по IP-адресу прибора и добавьте это имя\n" \
+    "в «Разрешённые имена» на странице «Система».\n" \
+    "\n" \
+    "This device does not accept requests for the name \"%s\".\n" \
+    "Open the web interface by the device's IP address and add this name\n" \
+    "to \"Allowed names\" on the System page.\n"
+
+// A handler registered through http_server_register_uri_handler(); the Host check runs first.
+typedef struct {
+    esp_err_t (*handler)(httpd_req_t *req);
+    void *user_ctx;
+    bool is_websocket;
+} http_server_checked_handler_t;
+
+static http_server_checked_handler_t checked_handlers[MAX_URI_HANDLERS];
+static size_t checked_handlers_count = 0;
+
+// Answers a request whose Host is not a name of the device and returns true; returns false when
+// the request may go on to its handler. Kept out of line so that its buffers are off the stack by
+// the time the handler runs: the httpd stack is sized for the handlers, not for this check.
+static bool __attribute__((noinline)) http_server_refuse_foreign_host(httpd_req_t *req, bool is_websocket)
+{
+    size_t host_len = httpd_req_get_hdr_value_len(req, "Host");
+    if (host_len == 0) {
+        return false;
+    }
+
+    // A longer value comes back cut (ESP_ERR_HTTPD_RESULT_TRUNC), which is enough to name it.
+    char host[HOST_CHECK_MAX_HOST_LEN + 1] = {0};
+    httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host));
+
+    if (host_len <= HOST_CHECK_MAX_HOST_LEN) {
+        char hostname[SETTING_ITEM_MAX_STR_LEN] = {0};
+        char allowed_names[SETTING_ITEM_MAX_STR_LEN] = {0};
+        setting_items_read(KEY_HOSTNAME, hostname);
+        setting_items_read(KEY_ALLOWED_HOSTS, allowed_names);
+        if (host_check_is_allowed(host, hostname, allowed_names)) {
+            return false;
+        }
+    }
+
+    char name[HOST_CHECK_MAX_ECHO_LEN + 1] = {0};
+    host_check_name_for_reply(host, name, sizeof(name));
+    ESP_LOGW(TAG, "Refused %s for Host \"%s\"", req->uri, name);
+
+    // The handshake answer (101) has left before a WebSocket handler runs, so the connection can
+    // only be closed, as the sniffer does for an upgrade without a session.
+    if (is_websocket && (httpd_req_get_hdr_value_len(req, "Upgrade") > 0)) {
+        httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+        return true;
+    }
+
+    char body[HTTP_SERVER_MISDIRECTED_BODY_SIZE];
+    int body_len = snprintf(body, sizeof(body), HTTP_SERVER_MISDIRECTED_FORMAT, name, name);
+    if ((body_len < 0) || ((size_t)body_len >= sizeof(body))) {
+        body_len = (int)strlen(body);
+    }
+    httpd_resp_set_status(req, HTTP_SERVER_MISDIRECTED_STATUS);
+    httpd_resp_set_type(req, HTTP_SERVER_MISDIRECTED_TYPE);
+    httpd_resp_send(req, body, body_len);
+    return true;
+}
+
+static esp_err_t http_server_checked_handler(httpd_req_t *req)
+{
+    const http_server_checked_handler_t *checked = (const http_server_checked_handler_t *)req->user_ctx;
+    req->user_ctx = checked->user_ctx;
+
+    // Frames of an open WebSocket carry no headers: their connection passed the check at the handshake.
+    bool is_frame = (checked->is_websocket && (req->method != HTTP_GET));
+    if ((!is_frame) && http_server_refuse_foreign_host(req, checked->is_websocket)) {
+        return ESP_OK;
+    }
+    return checked->handler(req);
+}
+
+esp_err_t http_server_register_uri_handler(httpd_handle_t server, const httpd_uri_t *uri)
+{
+    if ((uri == NULL) || (uri->handler == NULL)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    // The server is restarted on a web port change and registers the same handlers again.
+    http_server_checked_handler_t *checked = NULL;
+    for (size_t i = 0; i < checked_handlers_count; i++) {
+        if ((checked_handlers[i].handler == uri->handler) && (checked_handlers[i].user_ctx == uri->user_ctx) &&
+            (checked_handlers[i].is_websocket == uri->is_websocket))
+        {
+            checked = &checked_handlers[i];
+            break;
+        }
+    }
+    if (checked == NULL) {
+        if (checked_handlers_count >= MAX_URI_HANDLERS) {
+            ESP_LOGE(TAG, "No room to register %s", uri->uri);
+            return ESP_ERR_NO_MEM;
+        }
+        checked = &checked_handlers[checked_handlers_count];
+        checked_handlers_count++;
+        checked->handler = uri->handler;
+        checked->user_ctx = uri->user_ctx;
+        checked->is_websocket = uri->is_websocket;
+    }
+
+    httpd_uri_t checked_uri = *uri;
+    checked_uri.handler = http_server_checked_handler;
+    checked_uri.user_ctx = checked;
+    return httpd_register_uri_handler(server, &checked_uri);
+}
 
 // Serve a gzip-compressed shell asset with ETag-based revalidation.
 // If the client's If-None-Match matches this asset's ETag, reply 304 Not Modified
@@ -336,31 +458,31 @@ esp_err_t http_server_init_port(uint16_t port)
     }
 
     if (httpd_start(&http_server, &httpd_current_config) == ESP_OK) {
-        httpd_register_uri_handler(http_server, &auth_post);
-        httpd_register_uri_handler(http_server, &session_get);
-        httpd_register_uri_handler(http_server, &logout_post);
+        http_server_register_uri_handler(http_server, &auth_post);
+        http_server_register_uri_handler(http_server, &session_get);
+        http_server_register_uri_handler(http_server, &logout_post);
 
         // static files
-        httpd_register_uri_handler(http_server, &index_get);
-        httpd_register_uri_handler(http_server, &index_css_get);
-        httpd_register_uri_handler(http_server, &index_js_get);
-        httpd_register_uri_handler(http_server, &favicon_get);
-        httpd_register_uri_handler(http_server, &roboto_latin_get);
-        httpd_register_uri_handler(http_server, &roboto_cyrillic_get);
-        httpd_register_uri_handler(http_server, &roboto_cyrillic_ext_get);
+        http_server_register_uri_handler(http_server, &index_get);
+        http_server_register_uri_handler(http_server, &index_css_get);
+        http_server_register_uri_handler(http_server, &index_js_get);
+        http_server_register_uri_handler(http_server, &favicon_get);
+        http_server_register_uri_handler(http_server, &roboto_latin_get);
+        http_server_register_uri_handler(http_server, &roboto_cyrillic_get);
+        http_server_register_uri_handler(http_server, &roboto_cyrillic_ext_get);
 
-        httpd_register_uri_handler(http_server, &update_post);
-        httpd_register_uri_handler(http_server, &info_get);
-        httpd_register_uri_handler(http_server, &settings_get);
-        httpd_register_uri_handler(http_server, &settings_post);
-        httpd_register_uri_handler(http_server, &cmd_post);
-        httpd_register_uri_handler(http_server, &wifi_scan_start_post);
-        httpd_register_uri_handler(http_server, &wifi_scan_results_get);
-        httpd_register_uri_handler(http_server, &ap_clients_get);
-        httpd_register_uri_handler(http_server, &uptime_get);
-        httpd_register_uri_handler(http_server, &wb_test_get);
-        httpd_register_uri_handler(http_server, &wb_test_post);
-        httpd_register_uri_handler(http_server, &hostname_get);
+        http_server_register_uri_handler(http_server, &update_post);
+        http_server_register_uri_handler(http_server, &info_get);
+        http_server_register_uri_handler(http_server, &settings_get);
+        http_server_register_uri_handler(http_server, &settings_post);
+        http_server_register_uri_handler(http_server, &cmd_post);
+        http_server_register_uri_handler(http_server, &wifi_scan_start_post);
+        http_server_register_uri_handler(http_server, &wifi_scan_results_get);
+        http_server_register_uri_handler(http_server, &ap_clients_get);
+        http_server_register_uri_handler(http_server, &uptime_get);
+        http_server_register_uri_handler(http_server, &wb_test_get);
+        http_server_register_uri_handler(http_server, &wb_test_post);
+        http_server_register_uri_handler(http_server, &hostname_get);
         sniffer_register_handlers(http_server);
         cache_multimaster_register_handlers(http_server);
         port_manager_register_handlers(http_server);

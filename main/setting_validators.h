@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 bool validate_hostname(const char *value);
+bool validate_allowed_hosts(const char *value);
 bool validate_ssid(const char *value);
 bool validate_sta_ssid(const char *value);
 bool validate_port(const char *value);

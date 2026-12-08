@@ -1,6 +1,6 @@
 /**
- * Integration tests for the firmware card on System.vue — the channel selector, the update row and
- * its status line. The channel-release composable is the real one; fw-releases (fetch) and the
+ * Integration tests for System.vue: the firmware card — the channel selector, the update row and
+ * its status line — and the allowed names of the device name card. The channel-release composable is the real one; fw-releases (fetch) and the
  * device (api) are stubbed.
  *
  * SYS-I-001 — the offer comes from the manifest channel, not from latest.txt: exactly one fetch,
@@ -32,6 +32,9 @@
  *              download is not cancelled by the unmount, the returning page starts no second one and
  *              offers no update button, and the operation finishes on its own — leaving no timer of
  *              its own behind and no unhandled rejection.
+ * SYS-I-015 — the device name card shows the allowed names; the field's pattern accepts what the
+ *              firmware's validator accepts and refuses URLs, ports, underscores and empty labels.
+ * SYS-I-016 — saving the device name card sends the allowed names together with the hostname.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -78,6 +81,7 @@ const makeSettings = (): Partial<Settings> => ({
   login: 'admin',
   pass: '',
   web_port: 80,
+  allowed_hosts: 'mge.lab.example',
   vout: true,
   rs485_1: makeRs(),
   rs485_2: makeRs(),
@@ -570,5 +574,44 @@ describe('System.vue — firmware channels', () => {
     warnSpy.mockRestore();
     errorSpy.mockRestore();
     back.unmount();
+  });
+});
+
+describe('System.vue — allowed names', () => {
+  it('SYS-I-015: the device name card shows the allowed names with a pattern the firmware accepts', async () => {
+    stubManifest(manifest);
+    const wrapper = await mountSystem();
+
+    const input = wrapper.find('#allowed_hosts');
+    expect(input.exists()).toBe(true);
+    expect((input.element as HTMLInputElement).value).toBe('mge.lab.example');
+    expect(input.attributes('maxlength')).toBe('63');
+    const pattern = new RegExp(`^(?:${input.attributes('pattern')})$`, 'v');
+    for (const value of ['', 'mge', 'mge.lab.example', 'a.example, b-1.example', ' a.example,b.example ']) {
+      expect(pattern.test(value), value).toBe(true);
+    }
+    for (const value of ['bad name!', 'mge..example', '-mge.example', 'mge-.example', 'mge.example.',
+      'mge_1.example', 'http://mge.example', 'mge.example:8080', '[::1]']) {
+      expect(pattern.test(value), value).toBe(false);
+    }
+    expect(wrapper.text()).toContain('Allowed names');
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-016: saving the device name card sends the allowed names along with the hostname', async () => {
+    stubManifest(manifest);
+    const wrapper = await mountSystem();
+
+    await wrapper.find('#allowed_hosts').setValue('mge.lab.example, other.example');
+    await wrapper.find('#hostname').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+
+    expect(updateSettingsMock).toHaveBeenCalledWith({
+      hostname: 'wb-mge',
+      allowed_hosts: 'mge.lab.example, other.example',
+    });
+
+    wrapper.unmount();
   });
 });

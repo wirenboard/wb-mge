@@ -3,6 +3,7 @@
 #include "esp_http_server.h"
 
 #include <string.h>
+#include <strings.h>
 
 int mock_httpd_start_call_count = 0;
 int mock_httpd_stop_call_count = 0;
@@ -53,8 +54,10 @@ int  mock_header_count = 0;
 
 char mock_last_status[64] = {0};
 
-bool mock_request_header_set = false;
-char mock_request_header_value[128] = {0};
+static char mock_request_header_fields[MOCK_MAX_REQUEST_HEADERS][64] = {0};
+static char mock_request_header_values[MOCK_MAX_REQUEST_HEADERS][256] = {0};
+char mock_last_send_body[1024] = {0};
+int mock_httpd_sess_trigger_close_call_count = 0;
 
 static httpd_req_t mock_request_object;
 
@@ -96,8 +99,10 @@ void esp_http_server_init(void)
     strncpy(mock_last_status, "200 OK", sizeof(mock_last_status) - 1);
     mock_last_status[sizeof(mock_last_status) - 1] = '\0';
 
-    mock_request_header_set = false;
-    memset(mock_request_header_value, 0, sizeof(mock_request_header_value));
+    memset(mock_request_header_fields, 0, sizeof(mock_request_header_fields));
+    memset(mock_request_header_values, 0, sizeof(mock_request_header_values));
+    memset(mock_last_send_body, 0, sizeof(mock_last_send_body));
+    mock_httpd_sess_trigger_close_call_count = 0;
 
     memset(mock_uri_registry, 0, sizeof(mock_uri_registry));
     mock_uri_registry_count = 0;
@@ -215,27 +220,70 @@ esp_err_t httpd_resp_set_status(httpd_req_t *req, const char *status)
     return ESP_OK;
 }
 
+static int mock_find_request_header(const char *field)
+{
+    for (int i = 0; i < MOCK_MAX_REQUEST_HEADERS; i++) {
+        if ((mock_request_header_fields[i][0] != '\0') && (strcasecmp(mock_request_header_fields[i], field) == 0)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *req, const char *field, char *val, size_t val_size)
 {
     (void)req;
-    (void)field;
-    if (!mock_request_header_set || val == NULL || val_size == 0) {
+    int i = mock_find_request_header(field);
+    if ((i < 0) || (val == NULL) || (val_size == 0)) {
         return ESP_FAIL;  // header absent
     }
-    strncpy(val, mock_request_header_value, val_size - 1);
+    strncpy(val, mock_request_header_values[i], val_size - 1);
     val[val_size - 1] = '\0';
     return ESP_OK;
 }
 
-void mock_set_request_header(const char* value)
+size_t httpd_req_get_hdr_value_len(httpd_req_t *req, const char *field)
 {
-    mock_request_header_set = (value != NULL);
-    if (value) {
-        strncpy(mock_request_header_value, value, sizeof(mock_request_header_value) - 1);
-        mock_request_header_value[sizeof(mock_request_header_value) - 1] = '\0';
-    } else {
-        memset(mock_request_header_value, 0, sizeof(mock_request_header_value));
+    (void)req;
+    int i = mock_find_request_header(field);
+    if (i < 0) {
+        return 0;
     }
+    return strlen(mock_request_header_values[i]);
+}
+
+void mock_set_request_header(const char *field, const char *value)
+{
+    int i = mock_find_request_header(field);
+    if (i < 0) {
+        for (int j = 0; (i < 0) && (j < MOCK_MAX_REQUEST_HEADERS); j++) {
+            if (mock_request_header_fields[j][0] == '\0') {
+                i = j;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(i >= 0, "Too many mock request headers");
+    if (value == NULL) {
+        memset(mock_request_header_fields[i], 0, sizeof(mock_request_header_fields[i]));
+        memset(mock_request_header_values[i], 0, sizeof(mock_request_header_values[i]));
+        return;
+    }
+    strncpy(mock_request_header_fields[i], field, sizeof(mock_request_header_fields[i]) - 1);
+    strncpy(mock_request_header_values[i], value, sizeof(mock_request_header_values[i]) - 1);
+}
+
+esp_err_t httpd_sess_trigger_close(httpd_handle_t handle, int sockfd)
+{
+    (void)handle;
+    (void)sockfd;
+    mock_httpd_sess_trigger_close_call_count++;
+    return ESP_OK;
+}
+
+int httpd_req_to_sockfd(httpd_req_t *req)
+{
+    (void)req;
+    return 42;
 }
 
 esp_err_t httpd_resp_send(httpd_req_t *req, const char *buf, ssize_t buf_len)
@@ -244,6 +292,14 @@ esp_err_t httpd_resp_send(httpd_req_t *req, const char *buf, ssize_t buf_len)
     mock_last_send_req = req;
     mock_last_send_buf = buf;
     mock_last_send_buf_len = buf_len;
+    memset(mock_last_send_body, 0, sizeof(mock_last_send_body));
+    if ((buf != NULL) && (buf_len > 0)) {
+        size_t copy_len = (size_t)buf_len;
+        if (copy_len >= sizeof(mock_last_send_body)) {
+            copy_len = sizeof(mock_last_send_body) - 1;
+        }
+        memcpy(mock_last_send_body, buf, copy_len);
+    }
 
     return ESP_OK;
 }

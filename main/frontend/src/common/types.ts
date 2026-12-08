@@ -124,6 +124,7 @@ export interface Settings {
   login: string;
   pass?: string;
   web_port: number;
+  allowed_hosts?: string;
   io_bus: boolean;
   vout: boolean;
   cache_modbus_port: number;

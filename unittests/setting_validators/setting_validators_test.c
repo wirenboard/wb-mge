@@ -77,6 +77,47 @@ void test_validate_hostname(void)
     TEST_ASSERT_FALSE_MESSAGE(validate_hostname("host{name"), "Hostname with brace character should be invalid");
 }
 
+void test_validate_allowed_hosts(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test validate_allowed_hosts function");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_TRUE_MESSAGE(validate_allowed_hosts(""), "No extra names should be valid");
+    TEST_ASSERT_TRUE_MESSAGE(validate_allowed_hosts("mge.lab.example"), "A DNS name should be valid");
+    TEST_ASSERT_TRUE_MESSAGE(validate_allowed_hosts("mge"), "A single label should be valid");
+    TEST_ASSERT_TRUE_MESSAGE(validate_allowed_hosts("mge.lab.example, Mge-2.example"),
+                             "Names separated by a comma and a space should be valid");
+    TEST_ASSERT_TRUE_MESSAGE(validate_allowed_hosts(" a.example,b.example  c-1.example ,"),
+                             "Commas and spaces in any mix should be valid");
+    TEST_ASSERT_TRUE_MESSAGE(validate_allowed_hosts("10.0.0.1"), "Digits-only labels should be valid");
+
+    char longest[SETTING_ITEM_MAX_STR_LEN];
+    memset(longest, 'a', sizeof(longest) - 1);
+    longest[sizeof(longest) - 1] = '\0';
+    longest[31] = '.';
+    TEST_ASSERT_TRUE_MESSAGE(validate_allowed_hosts(longest), "63 characters should be valid");
+
+    char too_long[SETTING_ITEM_MAX_STR_LEN + 1];
+    memset(too_long, 'a', sizeof(too_long) - 1);
+    too_long[sizeof(too_long) - 1] = '\0';
+    too_long[31] = '.';
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts(too_long), "64 characters should be invalid");
+
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts(NULL), "NULL should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("bad name!"), "Punctuation should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("mge..example"), "An empty label should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts(".mge.example"), "A leading dot should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("mge.example."), "A trailing dot should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("-mge.example"), "A label starting with a hyphen should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("mge-.example"), "A label ending with a hyphen should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("mge_1.example"), "An underscore should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("http://mge.example"), "A URL should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("mge.example:8080"), "A port should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("[::1]"), "An IPv6 address should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_allowed_hosts("mge.example;other.example"), "A semicolon should be invalid");
+}
+
 // Test validate_ssid function
 void test_validate_ssid(void)
 {
@@ -612,6 +653,7 @@ int main(void)
     UNITY_BEGIN();
 
     RUN_TEST(test_validate_hostname);
+    RUN_TEST(test_validate_allowed_hosts);
     RUN_TEST(test_validate_ssid);
     RUN_TEST(test_validate_ssid_printable_range_boundaries);
     RUN_TEST(test_validate_sta_ssid);

@@ -172,6 +172,7 @@ static const setting_item_t setting_items[] = {
     {KEY_LOGIN, DEFAULT_LOGIN, validate_login, SETTING_ITEM_TYPE_STRING},
     {KEY_PASS, DEFAULT_PASS, validate_password, SETTING_ITEM_TYPE_STRING},
     {KEY_WEB_PORT, DEFAULT_WEB_PORT, validate_port, SETTING_ITEM_TYPE_INT},
+    {KEY_ALLOWED_HOSTS, DEFAULT_ALLOWED_HOSTS, validate_allowed_hosts, SETTING_ITEM_TYPE_STRING},
     {KEY_IO_BUS_ENABLED, DEFAULT_IO_BUS_ENABLED, validate_bool, SETTING_ITEM_TYPE_BOOL},
     {KEY_485_VOUT, DEFAULT_485_VOUT, validate_bool, SETTING_ITEM_TYPE_BOOL},
 

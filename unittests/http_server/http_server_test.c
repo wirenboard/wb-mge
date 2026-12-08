@@ -4,6 +4,8 @@
 #include "array_size.h"
 #include "esp_http_server.h"
 #include "http_server.h"
+#include "http_server_register.h"
+#include "host_check.h"
 #include "setting_items.h"
 
 #include <string.h>
@@ -28,6 +30,7 @@ typedef struct {
 } expected_uri_registry_entry_t;
 
 void mock_setting_items_set_web_port(int port);
+void mock_setting_items_set_allowed_hosts(const char *value);
 
 // Return the value recorded for a response header set during request handling,
 // or NULL if the handler never set that header. Handlers may set multiple
@@ -46,6 +49,7 @@ void setUp(void)
 {
     esp_http_server_init();
     mock_handlers_reset();
+    mock_setting_items_set_allowed_hosts("");
 }
 
 void tearDown(void)
@@ -461,7 +465,7 @@ void test_http_request_index_html_not_modified(void)
     mock_handlers_reset();
     mock_header_count = 0;
     mock_httpd_resp_send_call_count = 0;
-    mock_set_request_header(etag_copy);
+    mock_set_request_header("If-None-Match", etag_copy);
 
     mock_simulate_http_request(HTTP_GET, "/");
 
@@ -724,6 +728,213 @@ void test_http_request_external_handlers(void)
     LOG_INFO("All external handlers tested successfully");
 }
 
+#define FOREIGN_HOST                        "evil.example"
+#define FAKE_WS_URI                         "/fake/ws"
+
+static int fake_ws_handler_calls = 0;
+static void *fake_ws_handler_user_ctx = NULL;
+static int fake_ws_user_ctx_marker = 0;
+
+static esp_err_t fake_ws_handler(httpd_req_t *req)
+{
+    fake_ws_handler_calls++;
+    fake_ws_handler_user_ctx = req->user_ctx;
+    return ESP_OK;
+}
+
+static void start_server_with_fake_ws_handler(void)
+{
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+
+    static const httpd_uri_t fake_ws_uri = {
+        .uri = FAKE_WS_URI,
+        .method = HTTP_GET,
+        .handler = fake_ws_handler,
+        .user_ctx = &fake_ws_user_ctx_marker,
+        .is_websocket = true,
+    };
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_register_uri_handler(mock_server_handle, &fake_ws_uri));
+    fake_ws_handler_calls = 0;
+    fake_ws_handler_user_ctx = NULL;
+}
+
+// A WebSocket frame reaches the handler with a method other than GET and without headers.
+static void send_fake_ws_frame(void)
+{
+    for (int i = 0; i < mock_uri_registry_count; i++) {
+        if (strcmp(mock_uri_registry[i].uri, FAKE_WS_URI) == 0) {
+            httpd_req_t frame = { .handle = mock_server_handle, .method = HTTP_POST,
+                                  .user_ctx = mock_uri_registry[i].user_ctx };
+            TEST_ASSERT_EQUAL_INT(ESP_OK, mock_uri_registry[i].handler(&frame));
+            return;
+        }
+    }
+    TEST_FAIL_MESSAGE("The fake WebSocket handler is not registered");
+}
+
+void test_http_server_refuses_a_foreign_host(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - a foreign name gets 421, the handler never runs");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_set_request_header("Host", FOREIGN_HOST ":8080");
+
+    mock_simulate_http_request(HTTP_GET, "/info");
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_info_get_handler_called, "The handler must not run");
+    TEST_ASSERT_EQUAL_STRING("421 Misdirected Request", mock_last_status);
+    TEST_ASSERT_EQUAL_STRING("text/plain; charset=utf-8", mock_last_content_type);
+    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "«" FOREIGN_HOST "»"));
+    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "\"" FOREIGN_HOST "\""));
+    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "«Разрешённые имена»"));
+    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "\"Allowed names\""));
+    TEST_ASSERT_NULL_MESSAGE(strstr(mock_last_send_body, "8080"), "The port is not part of the name");
+    TEST_ASSERT_NULL_MESSAGE(strstr(mock_last_send_body, "WB-MGE-TEST"), "The reply must not name the device");
+    TEST_ASSERT_EQUAL_size_t(strlen(mock_last_send_body), (size_t)mock_last_send_buf_len);
+}
+
+void test_http_server_refuses_a_foreign_host_on_static_files(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - static files are checked too");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_set_request_header("Host", FOREIGN_HOST);
+
+    mock_simulate_http_request(HTTP_GET, "/");
+
+    TEST_ASSERT_EQUAL_STRING("421 Misdirected Request", mock_last_status);
+    TEST_ASSERT_NULL_MESSAGE(find_response_header("Content-Encoding"), "index.html must not be served");
+}
+
+void test_http_server_serves_its_own_names(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - addresses and the device names are served");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+
+    const char *hosts[] = { "10.42.0.157", "127.0.0.1:18080", "[::1]:80", "wb-mge-test", "WB-MGE-TEST.local.",
+                            "localhost:21000" };
+    for (size_t i = 0; i < ARRAY_SIZE(hosts); i++) {
+        mock_handlers_reset();
+        mock_set_request_header("Host", hosts[i]);
+        mock_simulate_http_request(HTTP_GET, "/info");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_info_get_handler_called, hosts[i]);
+    }
+
+    mock_handlers_reset();
+    mock_set_request_header("Host", NULL);
+    mock_simulate_http_request(HTTP_GET, "/info");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_info_get_handler_called, "A request without Host must be served");
+}
+
+void test_http_server_serves_allowed_names(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - names from allowed_hosts are served");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_set_request_header("Host", "mge.lab.example");
+
+    mock_simulate_http_request(HTTP_GET, "/info");
+    TEST_ASSERT_EQUAL_INT(0, mock_info_get_handler_called);
+
+    mock_setting_items_set_allowed_hosts("other.example, mge.lab.example");
+    mock_handlers_reset();
+    mock_simulate_http_request(HTTP_GET, "/info");
+    TEST_ASSERT_EQUAL_INT(1, mock_info_get_handler_called);
+}
+
+void test_http_server_refuses_an_overlong_host(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - an overlong Host is refused and cut in the reply");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+
+    char host[HOST_CHECK_MAX_HOST_LEN + 20];
+    memset(host, 'a', sizeof(host) - 1);
+    host[sizeof(host) - 1] = '\0';
+    mock_set_request_header("Host", host);
+    mock_setting_items_set_allowed_hosts("a");
+
+    mock_simulate_http_request(HTTP_GET, "/info");
+
+    TEST_ASSERT_EQUAL_INT(0, mock_info_get_handler_called);
+    TEST_ASSERT_EQUAL_STRING("421 Misdirected Request", mock_last_status);
+    char cut[HOST_CHECK_MAX_ECHO_LEN + 3];
+    cut[0] = '"';
+    memset(cut + 1, 'a', HOST_CHECK_MAX_ECHO_LEN);
+    cut[HOST_CHECK_MAX_ECHO_LEN + 1] = '"';
+    cut[HOST_CHECK_MAX_ECHO_LEN + 2] = '\0';
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(mock_last_send_body, cut), "The name must be cut to the echo limit");
+}
+
+void test_http_server_passes_the_user_ctx_of_the_handler(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - the handler gets its own user_ctx");
+
+    start_server_with_fake_ws_handler();
+
+    mock_simulate_http_request(HTTP_GET, FAKE_WS_URI);
+
+    TEST_ASSERT_EQUAL_INT(1, fake_ws_handler_calls);
+    TEST_ASSERT_EQUAL_PTR(&fake_ws_user_ctx_marker, fake_ws_handler_user_ctx);
+}
+
+void test_http_server_closes_a_websocket_upgrade_with_a_foreign_host(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - a WebSocket upgrade from a foreign name is closed");
+
+    start_server_with_fake_ws_handler();
+    mock_set_request_header("Host", FOREIGN_HOST);
+    mock_set_request_header("Upgrade", "websocket");
+
+    mock_simulate_http_request(HTTP_GET, FAKE_WS_URI);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, fake_ws_handler_calls, "The handler must not run");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_httpd_sess_trigger_close_call_count, "The connection must be closed");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_httpd_resp_send_call_count, "101 has left already: no reply after it");
+
+    mock_set_request_header("Upgrade", NULL);
+    mock_simulate_http_request(HTTP_GET, FAKE_WS_URI);
+
+    TEST_ASSERT_EQUAL_INT(0, fake_ws_handler_calls);
+    TEST_ASSERT_EQUAL_STRING("421 Misdirected Request", mock_last_status);
+}
+
+void test_http_server_passes_websocket_frames(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - frames of an accepted WebSocket are not checked");
+
+    start_server_with_fake_ws_handler();
+    mock_set_request_header("Host", FOREIGN_HOST);
+
+    send_fake_ws_frame();
+
+    TEST_ASSERT_EQUAL_INT(1, fake_ws_handler_calls);
+    TEST_ASSERT_EQUAL_PTR(&fake_ws_user_ctx_marker, fake_ws_handler_user_ctx);
+}
+
+void test_http_server_registers_the_same_handler_once(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - restarts do not use up the handler table");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    for (int i = 0; i < 3; i++) {
+        esp_http_server_init();
+        TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+        TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_deinit());
+    }
+
+    static const httpd_uri_t null_uri = { .uri = "/null", .method = HTTP_GET, .handler = NULL };
+    TEST_ASSERT_EQUAL_INT(ESP_ERR_INVALID_ARG, http_server_register_uri_handler(mock_server_handle, &null_uri));
+    TEST_ASSERT_EQUAL_INT(ESP_ERR_INVALID_ARG, http_server_register_uri_handler(mock_server_handle, NULL));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -744,6 +955,15 @@ int main(void)
     RUN_TEST(test_http_request_favicon);
     RUN_TEST(test_http_request_font_roboto_latin);
     RUN_TEST(test_http_request_external_handlers);
+    RUN_TEST(test_http_server_refuses_a_foreign_host);
+    RUN_TEST(test_http_server_refuses_a_foreign_host_on_static_files);
+    RUN_TEST(test_http_server_serves_its_own_names);
+    RUN_TEST(test_http_server_serves_allowed_names);
+    RUN_TEST(test_http_server_refuses_an_overlong_host);
+    RUN_TEST(test_http_server_passes_the_user_ctx_of_the_handler);
+    RUN_TEST(test_http_server_closes_a_websocket_upgrade_with_a_foreign_host);
+    RUN_TEST(test_http_server_passes_websocket_frames);
+    RUN_TEST(test_http_server_registers_the_same_handler_once);
 
     return UNITY_END();
 }

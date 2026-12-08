@@ -8,6 +8,9 @@
 // Keys for storing settings
 #define KEY_HOSTNAME                "hostname"
 #define KEY_WEB_PORT                "web_port"
+// Names besides its own that the web server answers to (main/host_check.h), separated by commas
+// and/or spaces.
+#define KEY_ALLOWED_HOSTS           "allowed_hosts"
 #define KEY_LOGIN                   "login"
 #define KEY_PASS                    "pass"
 

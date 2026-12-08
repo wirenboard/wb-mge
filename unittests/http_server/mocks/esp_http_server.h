@@ -79,6 +79,7 @@ typedef struct httpd_uri {
     enum http_method  method;
     esp_err_t (*handler)(httpd_req_t *r);
     void *user_ctx;
+    bool is_websocket;
 } httpd_uri_t;
 
 struct httpd_req {
@@ -169,12 +170,19 @@ extern int  mock_header_count;
 // Response status set via httpd_resp_set_status (defaults to "200 OK").
 extern char mock_last_status[64];
 
-// Request header injection for httpd_req_get_hdr_value_str. When
-// mock_request_header_set is true, the mock returns mock_request_header_value
-// for any requested header name; otherwise it reports the header as absent.
-extern bool mock_request_header_set;
-extern char mock_request_header_value[128];
-void mock_set_request_header(const char* value);
+// Request headers seen by httpd_req_get_hdr_value_str/_len, matched by name regardless of case.
+// A NULL value removes the header; mock_httpd_reset() removes them all.
+#define MOCK_MAX_REQUEST_HEADERS 4
+void mock_set_request_header(const char *field, const char *value);
+
+// Copy of the body of the last httpd_resp_send(): the buffer itself may be gone by the time a
+// test looks at it.
+extern char mock_last_send_body[1024];
+
+extern int mock_httpd_sess_trigger_close_call_count;
+size_t httpd_req_get_hdr_value_len(httpd_req_t *r, const char *field);
+esp_err_t httpd_sess_trigger_close(httpd_handle_t handle, int sockfd);
+int httpd_req_to_sockfd(httpd_req_t *r);
 
 typedef struct {
     char uri[HTTPD_MAX_URI_LEN];

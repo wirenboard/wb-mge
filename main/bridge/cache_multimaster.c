@@ -1,4 +1,5 @@
 #include "cache_multimaster.h"
+#include "http_server_register.h"
 #include "bridge.h"
 #include "auth.h"
 #include "modbus_helpers.h"  /* MODBUS_FC_READ_* — the cache entry type IS the FC */
@@ -1073,17 +1074,17 @@ esp_err_t cache_multimaster_register_handlers(httpd_handle_t server)
 {
     esp_err_t ret;
 
-    ret = httpd_register_uri_handler(server, &cache_status_uri);
+    ret = http_server_register_uri_handler(server, &cache_status_uri);
     if (ret != ESP_OK) {
         return ret;
     }
 
-    ret = httpd_register_uri_handler(server, &cache_csv_uri);
+    ret = http_server_register_uri_handler(server, &cache_csv_uri);
     if (ret != ESP_OK) {
         return ret;
     }
 
-    return httpd_register_uri_handler(server, &cache_json_uri);
+    return http_server_register_uri_handler(server, &cache_json_uri);
 }
 
 #ifdef __unittest_env__

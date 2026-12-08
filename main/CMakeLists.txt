@@ -1,6 +1,7 @@
 set(COMPONENT_SRCS "main.c"
                    "auth.c"
                    "http_server.c"
+                   "host_check.c"
                    "info_handlers.c"
                    "nv_storage.c"
                    "setting_items.c"

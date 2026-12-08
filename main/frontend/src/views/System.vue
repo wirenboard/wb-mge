@@ -22,6 +22,13 @@ import Layout from '@/components/Layout.vue';
 import { api } from '@/utils/api';
 import { onCustomValidation } from '@/utils/validation';
 
+// Names as the firmware's validate_allowed_hosts() accepts them: DNS names of letters, digits and
+// hyphens, separated by commas and/or spaces.
+const DNS_LABEL_PATTERN = '[A-Za-z0-9]([A-Za-z0-9\\-]*[A-Za-z0-9])?';
+const DNS_NAME_PATTERN = `${DNS_LABEL_PATTERN}(\\.${DNS_LABEL_PATTERN})*`;
+const ALLOWED_HOSTS_PATTERN = `[ ,]*(${DNS_NAME_PATTERN}([ ,]+${DNS_NAME_PATTERN})*[ ,]*)?`;
+const ALLOWED_HOSTS_MAX_LENGTH = 63;
+
 const { t, locale } = useI18n();
 const language = ref<Locale>(locale.value as Locale);
 const firmwareFile = ref<File[]>();
@@ -244,7 +251,10 @@ const updateInterface = () => {
       <div class="grid-2">
       <div class="stack">
         <section class="card">
-          <form autocomplete="off" @submit.prevent="updateSettings({ hostname: settings!.hostname })">
+          <form
+            autocomplete="off"
+            @submit.prevent="updateSettings({ hostname: settings!.hostname, allowed_hosts: settings!.allowed_hosts })"
+          >
             <div class="card-header">
               <div class="card-title-wrap">
                 <div class="title">{{ t('device_name') }}</div>
@@ -252,7 +262,7 @@ const updateInterface = () => {
               </div>
               <Button
                 type="submit"
-                :disabled="!settings!.hostname || !isChanged(['hostname'])"
+                :disabled="!settings!.hostname || !isChanged(['hostname', 'allowed_hosts'])"
               >
                 {{ t('save') }}
               </Button>
@@ -265,6 +275,20 @@ const updateInterface = () => {
               <InfoRow :label="t('access_url_label')">
                 <a class="mono muted" :href="`http://${settings!.hostname}.local`" target="_blank">http://{{ settings!.hostname }}.local</a>
               </InfoRow>
+              <div class="field">
+                <label for="allowed_hosts">{{ t('allowed_hosts_label') }}</label>
+                <input
+                  id="allowed_hosts"
+                  v-model="settings!.allowed_hosts"
+                  type="text"
+                  class="mono"
+                  name="allowed_hosts"
+                  :maxlength="ALLOWED_HOSTS_MAX_LENGTH"
+                  :pattern="ALLOWED_HOSTS_PATTERN"
+                  @input="(ev) => onCustomValidation(ev, t('wrong_allowed_hosts_pattern'))"
+                />
+                <div class="hint">{{ t('allowed_hosts_hint') }}</div>
+              </div>
             </div>
           </form>
         </section>
@@ -533,6 +557,9 @@ const updateInterface = () => {
     "firmware": "Firmware",
     "hostname_label": "Name",
     "access_url_label": "Access URL",
+    "allowed_hosts_label": "Allowed names",
+    "allowed_hosts_hint": "Other names the device answers to, separated by commas: for example, its name in your DNS. It always answers to its IP addresses and the name above.",
+    "wrong_allowed_hosts_pattern": "Names of Latin letters, digits, hyphens and dots, separated by commas",
     "serial_num": "Serial number",
     "power_title": "Power",
     "power_sub": "Supply & auxiliary output",
@@ -598,6 +625,9 @@ const updateInterface = () => {
     "firmware": "Прошивка",
     "hostname_label": "Имя",
     "access_url_label": "mDNS адрес",
+    "allowed_hosts_label": "Разрешённые имена",
+    "allowed_hosts_hint": "Другие имена, на которые отвечает прибор, через запятую: например, его имя в вашем DNS. На свои IP-адреса и имя выше прибор отвечает всегда.",
+    "wrong_allowed_hosts_pattern": "Имена из латинских букв, цифр, дефисов и точек через запятую",
     "serial_num": "Серийный номер",
     "power_title": "Питание",
     "power_sub": "Питание и вспомогательный выход",
@@ -663,6 +693,9 @@ const updateInterface = () => {
     "firmware": "Микробағдарлама",
     "hostname_label": "Атауы",
     "access_url_label": "Қол жеткізу URL",
+    "allowed_hosts_label": "Рұқсат етілген атаулар",
+    "allowed_hosts_hint": "Құрылғы жауап беретін басқа атаулар, үтір арқылы: мысалы, сіздің DNS-тегі оның атауы. Құрылғы өзінің IP мекенжайларына және жоғарыдағы атауға әрқашан жауап береді.",
+    "wrong_allowed_hosts_pattern": "Латын әріптерінен, сандардан, дефистер мен нүктелерден тұратын атаулар, үтір арқылы",
     "serial_num": "Сериялық нөмір",
     "power_title": "Қуат",
     "power_sub": "Қуат және көмекші шығыс",
@@ -728,6 +761,9 @@ const updateInterface = () => {
     "firmware": "Firmware",
     "hostname_label": "Nome",
     "access_url_label": "URL di accesso",
+    "allowed_hosts_label": "Nomi consentiti",
+    "allowed_hosts_hint": "Altri nomi a cui risponde il dispositivo, separati da virgole: ad esempio, il suo nome nel vostro DNS. Risponde sempre ai propri indirizzi IP e al nome sopra.",
+    "wrong_allowed_hosts_pattern": "Nomi di lettere latine, cifre, trattini e punti, separati da virgole",
     "serial_num": "Numero di serie",
     "power_title": "Alimentazione",
     "power_sub": "Alimentazione e uscita ausiliaria",
@@ -793,6 +829,9 @@ const updateInterface = () => {
     "firmware": "Firmware",
     "hostname_label": "Name",
     "access_url_label": "Zugriffs-URL",
+    "allowed_hosts_label": "Zulässige Namen",
+    "allowed_hosts_hint": "Weitere Namen, auf die das Gerät antwortet, durch Kommas getrennt, z. B. sein Name in Ihrem DNS. Auf seine IP-Adressen und den Namen oben antwortet es immer.",
+    "wrong_allowed_hosts_pattern": "Namen aus lateinischen Buchstaben, Ziffern, Bindestrichen und Punkten, durch Kommas getrennt",
     "serial_num": "Seriennummer",
     "power_title": "Stromversorgung",
     "power_sub": "Versorgung und Hilfsausgang",

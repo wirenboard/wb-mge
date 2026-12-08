@@ -1,4 +1,5 @@
 #include "sniffer.h"
+#include "http_server_register.h"
 #include "modbus_helpers.h"
 #include "fast_modbus.h"
 #include "bridge.h"
@@ -1386,9 +1387,9 @@ void sniffer_disable(unsigned port_index, sniff_reason_t reason)
 
 esp_err_t sniffer_register_handlers(httpd_handle_t server)
 {
-    esp_err_t ret = httpd_register_uri_handler(server, &sniffer_ws_uri);
+    esp_err_t ret = http_server_register_uri_handler(server, &sniffer_ws_uri);
     if (ret != ESP_OK) {
         return ret;
     }
-    return httpd_register_uri_handler(server, &sniffer_status_uri);
+    return http_server_register_uri_handler(server, &sniffer_status_uri);
 }

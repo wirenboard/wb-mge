@@ -593,6 +593,21 @@ pkill -9 -f qemu-system-xtensa
 - ESP-IDF tools occupy ~5 GB under `/root/.espressif`. Allocate at least 15 GB of free disk before starting.
 - `make qemu-create-flash-image` depends on `build-idf-project-qemu` and compiles QEMU firmware (incremental) before merging images. If `build/` contains a hardware build, it automatically runs `fullclean` and rebuilds for QEMU.
 
+## Names the Web Interface Answers To
+
+The web server, the HTTP API and the sniffer WebSocket answer only when the device is opened by one
+of its own names:
+
+- any IP address of the device, including one it is reached through over NAT or an SSH tunnel;
+- its hostname and `<hostname>.local`;
+- `localhost`;
+- the names in **Allowed names** on the System page (`allowed_hosts` in `POST /settings`),
+  separated by commas, up to 63 characters in all.
+
+Opened by any other name — a name from the company DNS, a dynamic DNS name of a forwarded port —
+the device answers `421 Misdirected Request` with a short explanation in Russian and English. Open
+it by its IP address and add that name to **Allowed names**.
+
 ## Permanently Disabling Wi-Fi
 
 WB-MGE supports a one-way permanent Wi-Fi disable mode. When activated, the Wi-Fi hardware driver

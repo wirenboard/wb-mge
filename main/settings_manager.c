@@ -31,6 +31,7 @@ static const setting_mapping_t top_level_mappings[] = {
     {"login", KEY_LOGIN},
     {"pass", KEY_PASS},
     {"web_port", KEY_WEB_PORT},
+    {"allowed_hosts", KEY_ALLOWED_HOSTS},
     {"io_bus", KEY_IO_BUS_ENABLED},
     {"vout", KEY_485_VOUT},
     {"cache_modbus_port", KEY_CACHE_MODBUS_PORT},

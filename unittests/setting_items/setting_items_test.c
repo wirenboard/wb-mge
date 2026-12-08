@@ -32,6 +32,7 @@ const mock_setting_item_t expected_items[] = {
     {"login", "admin", SETTING_ITEM_TYPE_STRING},
     {"pass", "admin", SETTING_ITEM_TYPE_STRING},
     {"web_port", "80", SETTING_ITEM_TYPE_INT},
+    {"allowed_hosts", "", SETTING_ITEM_TYPE_STRING},
     {"io_bus", "true", SETTING_ITEM_TYPE_BOOL},
     {"vout", "true", SETTING_ITEM_TYPE_BOOL},
 

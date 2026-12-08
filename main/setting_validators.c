@@ -12,6 +12,12 @@
 #define MAX_WIFI_PASS_LEN                   63
 #define BAUDRATE_MIN                        1200
 #define BAUDRATE_MAX                        115200
+#define MAX_ALLOWED_HOSTS_LEN               (SETTING_ITEM_MAX_STR_LEN - 1)
+#define MAX_DNS_LABEL_LEN                   63
+#define ALLOWED_HOSTS_SEPARATORS            ", "
+
+static bool validate_dns_label_char(char c);
+static bool validate_allowed_host_name(const char *name, size_t len);
 
 // Validation functions
 bool validate_hostname(const char *value)
@@ -50,6 +56,71 @@ bool validate_hostname(const char *value)
             continue;
         }
         return false;
+    }
+    return true;
+}
+
+// A list of DNS names separated by commas and/or spaces; empty when the device answers to its own
+// names only. No addresses with ports or URLs: Host is compared without the port.
+bool validate_allowed_hosts(const char *value)
+{
+    if (!value) {
+        return false;
+    }
+    if (strlen(value) > MAX_ALLOWED_HOSTS_LEN) {
+        return false;
+    }
+
+    const char *item = value + strspn(value, ALLOWED_HOSTS_SEPARATORS);
+    while (*item != '\0') {
+        size_t item_len = strcspn(item, ALLOWED_HOSTS_SEPARATORS);
+        if (!validate_allowed_host_name(item, item_len)) {
+            return false;
+        }
+        item += item_len;
+        item += strspn(item, ALLOWED_HOSTS_SEPARATORS);
+    }
+    return true;
+}
+
+static bool validate_dns_label_char(char c)
+{
+    if ((c >= 'a') && (c <= 'z')) {
+        return true;
+    }
+    if ((c >= 'A') && (c <= 'Z')) {
+        return true;
+    }
+    if ((c >= '0') && (c <= '9')) {
+        return true;
+    }
+    return (c == '-');
+}
+
+// Dot-separated labels of letters, digits and hyphens; a label is never empty and neither starts
+// nor ends with a hyphen.
+static bool validate_allowed_host_name(const char *name, size_t len)
+{
+    size_t label_len = 0;
+
+    for (size_t i = 0; i <= len; i++) {
+        if ((i == len) || (name[i] == '.')) {
+            if ((label_len == 0) || (label_len > MAX_DNS_LABEL_LEN)) {
+                return false;
+            }
+            if (name[i - 1] == '-') {
+                return false;
+            }
+            label_len = 0;
+            continue;
+        }
+        if (!validate_dns_label_char(name[i])) {
+            return false;
+        }
+        if ((label_len == 0) && (name[i] == '-')) {
+            return false;
+        }
+        label_len++;
     }
     return true;
 }

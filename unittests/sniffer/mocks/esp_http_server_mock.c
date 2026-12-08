@@ -8,6 +8,7 @@
 #include <string.h>
 #include "sniffer.h"         /* provides httpd_handle_t in __unittest_env__ */
 #include "esp_http_server.h" /* provides httpd_ws_client_info_t, httpd_ws_frame_t */
+#include "http_server_register.h"
 #include "esp_err.h"
 
 /* ---- httpd_ws_get_fd_info state ---- */
@@ -103,4 +104,11 @@ esp_err_t httpd_ws_send_data(httpd_handle_t handle, int fd, httpd_ws_frame_t *fr
         mock_httpd_ws_send_data_last_frame = *frame;
     }
     return mock_httpd_ws_send_data_return;
+}
+
+/* The sniffer handlers are tested directly: register them as they are, without the Host check
+ * of main/http_server.c. */
+esp_err_t http_server_register_uri_handler(httpd_handle_t server, const httpd_uri_t *uri)
+{
+    return httpd_register_uri_handler(server, uri);
 }
