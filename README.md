@@ -284,7 +284,7 @@ graph TD
 ```mermaid
 graph TD
     BQ["🔨 Build for QEMU"] --> qemu-build
-    W["🌐 QEMU web UI at localhost:8080"] --> qemu-web
+    W["🌐 QEMU web UI at localhost:21000"] --> qemu-web
     T["🧪 Run API tests in QEMU"] --> qemu-test
     R["⚡ Run QEMU basic mode"] --> qemu-run
     MC["🔍 QEMU console"] --> qemu-monitor
@@ -574,7 +574,8 @@ Filter tests by name:
 make qemu-test PYTEST_ARGS="-k test_auth"
 ```
 
-Run QEMU with web UI at http://localhost:8080:
+Run QEMU with web UI at http://localhost:21000 (port slot 0; `make qemu-ports` prints the ports
+of the current slot, see `README_QEMU.md`):
 
 ```bash
 make qemu-web

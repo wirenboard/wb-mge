@@ -292,7 +292,7 @@ graph TD
 ```mermaid
 graph TD
     BQ["🔨 Build for QEMU"] --> qemu-build
-    W["🌐 QEMU web UI at localhost:8080"] --> qemu-web
+    W["🌐 QEMU web UI at localhost:21000"] --> qemu-web
     T["🧪 Run API tests in QEMU"] --> qemu-test
     R["⚡ Run QEMU basic mode"] --> qemu-run
     MC["🔍 QEMU console"] --> qemu-monitor
@@ -585,7 +585,8 @@ make qemu-test
 make qemu-test PYTEST_ARGS="-k test_auth"
 ```
 
-Запуск QEMU с веб-интерфейсом на http://localhost:8080:
+Запуск QEMU с веб-интерфейсом на http://localhost:21000 (слот портов 0; порты текущего слота
+выводит `make qemu-ports`, подробнее в `README_QEMU.md`):
 
 ```bash
 make qemu-web
