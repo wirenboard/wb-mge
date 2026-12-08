@@ -649,6 +649,57 @@ void test_ws_handler_eviction_skips_recycled_non_ws_fd(void)
         "an fd recycled for a plain-HTTP connection must NOT be closed");
 }
 
+/* ============================================================
+ * TC-WS-9: the session is checked only at the upgrade, so when sessions are dropped (a
+ * credentials change, a factory reset) the open WebSocket must go too: a stolen session would
+ * otherwise keep watching the bus. sniffer_init() hands sniffer_close_client() to auth for that.
+ * ============================================================ */
+
+extern void (*mock_auth_sessions_dropped_hook)(void);
+
+void test_ws_client_is_closed_when_sessions_are_dropped(void)
+{
+    TEST_ASSERT_EQUAL_PTR_MESSAGE(sniffer_close_client, mock_auth_sessions_dropped_hook,
+        "sniffer_init() must register the close with auth");
+
+    httpd_req_t client = {
+        .handle = (httpd_handle_t)0xCAFE,
+        .method = HTTP_GET,
+        .aux    = (void *)(intptr_t)42,
+    };
+    sniffer_ws_handler(&client);
+    mock_esp_http_server_reset();
+
+    mock_auth_sessions_dropped_hook();
+
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_httpd_sess_trigger_close_called, "the WS client must be closed");
+    TEST_ASSERT_EQUAL(42, mock_httpd_sess_trigger_close_last_fd);
+    TEST_ASSERT_EQUAL_PTR((httpd_handle_t)0xCAFE, mock_httpd_sess_trigger_close_last_handle);
+    TEST_ASSERT_EQUAL_MESSAGE(-1, sniffer_test_get_ws_client_fd(), "the slot must be free again");
+
+    mock_esp_http_server_reset();
+    sniffer_close_client();
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_sess_trigger_close_called, "nothing left to close");
+}
+
+void test_ws_client_close_skips_recycled_non_ws_fd(void)
+{
+    httpd_req_t client = {
+        .handle = (httpd_handle_t)0xCAFE,
+        .method = HTTP_GET,
+        .aux    = (void *)(intptr_t)42,
+    };
+    sniffer_ws_handler(&client);
+    mock_esp_http_server_reset();
+    mock_httpd_ws_get_fd_info_return = HTTPD_WS_CLIENT_HTTP;
+
+    sniffer_close_client();
+
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_sess_trigger_close_called,
+        "an fd recycled for a plain-HTTP connection must NOT be closed");
+    TEST_ASSERT_EQUAL(-1, sniffer_test_get_ws_client_fd());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -671,6 +722,8 @@ int main(void)
     RUN_TEST(test_ws_handler_new_client_closes_previous_session);
     RUN_TEST(test_ws_handler_same_fd_reconnect_not_closed);
     RUN_TEST(test_ws_handler_eviction_skips_recycled_non_ws_fd);
+    RUN_TEST(test_ws_client_is_closed_when_sessions_are_dropped);
+    RUN_TEST(test_ws_client_close_skips_recycled_non_ws_fd);
     RUN_TEST(test_ws_dispatch_slave_response_below_min_len_not_fed);
 
     return UNITY_END();

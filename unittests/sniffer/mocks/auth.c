@@ -11,3 +11,11 @@ bool auth_middleware_check(httpd_req_t *req)
     (void)req;
     return true;
 }
+
+/* The hook sniffer_init() registers; tests call it the way auth does after dropping sessions. */
+void (*mock_auth_sessions_dropped_hook)(void) = NULL;
+
+void auth_set_sessions_dropped_hook(void (*hook)(void))
+{
+    mock_auth_sessions_dropped_hook = hook;
+}

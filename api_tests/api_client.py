@@ -228,6 +228,11 @@ class WBMGEAPI:
             response = self.session.post(f"{self.base_url}/cmd", json=payload, timeout=30)
             print(f"Command {cmd} sent, status: {response.status_code}")
 
+            if cmd == "set_default_settings" and response.status_code == 200:
+                # The reset ends every session, this client's too. Log in again with the factory
+                # credentials it has just brought back, so the test can carry on.
+                self.auth()
+
             return response
         except requests.exceptions.RequestException as e:
             print(f"Error sending command {cmd}: {e}")

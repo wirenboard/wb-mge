@@ -4,8 +4,12 @@
 /* Cookie handed to auth.c on the next httpd_req_get_cookie_val() call; NULL = no cookie. */
 static const char *mock_cookie_value = NULL;
 
+#define MOCK_HDR_VALUE_SIZE     128
+
 int mock_httpd_resp_send_called = 0;
 int mock_httpd_resp_set_hdr_called = 0;
+/* A copy: auth.c hands over a buffer on its own stack, gone by the time a test looks at it. */
+static char mock_hdr_value[MOCK_HDR_VALUE_SIZE];
 const char *mock_httpd_resp_set_hdr_last_value = NULL;
 const char *mock_httpd_resp_set_status_last = NULL;
 
@@ -47,7 +51,9 @@ esp_err_t httpd_resp_set_hdr(httpd_req_t *req, const char *field, const char *va
     (void)req;
     (void)field;
     mock_httpd_resp_set_hdr_called++;
-    mock_httpd_resp_set_hdr_last_value = value;
+    strncpy(mock_hdr_value, value, sizeof(mock_hdr_value) - 1);
+    mock_hdr_value[sizeof(mock_hdr_value) - 1] = '\0';
+    mock_httpd_resp_set_hdr_last_value = mock_hdr_value;
     return ESP_OK;
 }
 

@@ -1252,8 +1252,30 @@ esp_err_t sniffer_init(void)
         return ESP_FAIL;
     }
 
+    auth_set_sessions_dropped_hook(sniffer_close_client);
+
     ESP_LOGI(TAG, "Sniffer initialized");
     return ESP_OK;
+}
+
+void sniffer_close_client(void)
+{
+    if (ws_mutex == NULL) {
+        return;
+    }
+
+    xSemaphoreTake(ws_mutex, portMAX_DELAY);
+    int fd = ws_client_fd;
+    httpd_handle_t srv = ws_server;
+    ws_client_fd = -1;
+    xSemaphoreGive(ws_mutex);
+
+    // Outside the mutex, and only for what is still a WebSocket session: see the eviction of the
+    // previous client in sniffer_ws_handler() for why a stale fd must not be closed blind.
+    if ((fd >= 0) && (srv != NULL) && (httpd_ws_get_fd_info(srv, fd) == HTTPD_WS_CLIENT_WEBSOCKET)) {
+        ESP_LOGI(TAG, "Closing the WS client fd=%d", fd);
+        httpd_sess_trigger_close(srv, fd);
+    }
 }
 
 void sniffer_attach(unsigned port_index, serial_desc_t *serial_desc)

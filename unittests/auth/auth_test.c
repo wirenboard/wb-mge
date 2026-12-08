@@ -7,6 +7,7 @@
 #include "freertos/semphr.h"
 #include "login_limiter.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -43,6 +44,7 @@ void mock_esp_http_server_reset(void);
 void mock_esp_http_server_set_cookie(const char *value);
 
 static httpd_req_t req;
+static int hook_calls = 0;     // calls of the sessions-dropped hook
 
 void setUp(void)
 {
@@ -55,6 +57,7 @@ void setUp(void)
     mock_http_peer_reset();
     mock_esp_timer_reset();
     auth_reset_for_test();
+    hook_calls = 0;
 
     memset(&req, 0, sizeof(req));
 }
@@ -63,15 +66,47 @@ void tearDown(void)
 {
 }
 
+#define SESSION_ID_HEX_LEN      32
+#define COOKIE_PREFIX           "session_id="
+#define COOKIE_ATTRIBUTES       "; HttpOnly; SameSite=Strict; Path=/"
+#define MS_PER_HOUR             (60LL * 60 * 1000)
+#define SESSION_LIFETIME_MS     (24 * MS_PER_HOUR)
+
+// The session id a login handed out, as the browser keeps it.
+typedef struct {
+    char hex[SESSION_ID_HEX_LEN + 1];
+} session_cookie_t;
+
 // Log in with the mocked credentials and return the session id the handler put in the cookie.
-static uint32_t login_and_get_session_id(uint32_t random_value)
+static session_cookie_t login_and_get_session(void)
 {
-    mock_esp_random_push(random_value);
+    session_cookie_t cookie = {0};
+
+    mock_json_utils_reset();
+    mock_esp_http_server_reset();
     mock_json_utils_set_credentials("admin", "wirenboard");
     TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_json_response_auth, "the login must be accepted");
     TEST_ASSERT_NOT_NULL_MESSAGE(mock_httpd_resp_set_hdr_last_value, "a session cookie must be set");
-    return random_value;
+
+    const char *header = mock_httpd_resp_set_hdr_last_value;
+    TEST_ASSERT_EQUAL_INT(0, strncmp(header, COOKIE_PREFIX, strlen(COOKIE_PREFIX)));
+    memcpy(cookie.hex, header + strlen(COOKIE_PREFIX), SESSION_ID_HEX_LEN);
+    TEST_ASSERT_EQUAL_STRING(COOKIE_ATTRIBUTES, header + strlen(COOKIE_PREFIX) + SESSION_ID_HEX_LEN);
+    return cookie;
+}
+
+// Point the next requests at a session, as the browser's Cookie header would. The mock keeps the
+// pointer, so the cookie must outlive the requests.
+static void use_session(const session_cookie_t *cookie)
+{
+    mock_esp_http_server_set_cookie(cookie->hex);
+}
+
+static bool session_is_valid(const session_cookie_t *cookie)
+{
+    use_session(cookie);
+    return auth_middleware_check(&req);
 }
 
 // Send one login with wrong credentials and check it was refused as such.
@@ -89,7 +124,6 @@ static int try_correct_login(void)
 {
     mock_json_utils_reset();
     mock_esp_http_server_reset();
-    mock_esp_random_push(0x1234ABCD);
     mock_json_utils_set_credentials("admin", "wirenboard");
     TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
     return mock_json_response_auth;
@@ -98,14 +132,6 @@ static int try_correct_login(void)
 static void advance_time_ms(uint64_t ms)
 {
     mock_esp_timer_get_time_value += ms * 1000;
-}
-
-// Point the next request at a session id, as the browser's Cookie header would.
-static void set_session_cookie(uint32_t session_id)
-{
-    static char cookie[32];
-    snprintf(cookie, sizeof(cookie), "%u", (unsigned)session_id);
-    mock_esp_http_server_set_cookie(cookie);
 }
 
 // ===================================================================
@@ -162,13 +188,12 @@ void test_auth_init_keeps_the_sessions_across_an_http_server_restart(void)
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-    uint32_t session_id = login_and_get_session_id(0x1234ABCD);
+    session_cookie_t session = login_and_get_session();
 
     // The settings update task restarts the web server, which re-inits auth.
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
 
-    set_session_cookie(session_id);
-    TEST_ASSERT_TRUE_MESSAGE(auth_middleware_check(&req),
+    TEST_ASSERT_TRUE_MESSAGE(session_is_valid(&session),
         "the session opened before the restart must still be valid after it");
 }
 
@@ -217,7 +242,7 @@ void test_auth_login_accepts_a_body_at_the_size_limit(void)
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
 
     req.content_len = AUTH_LOGIN_MAX_BODY_LEN;
-    login_and_get_session_id(0x1234ABCD);
+    (void)login_and_get_session();
     TEST_ASSERT_EQUAL_INT(0, mock_json_utils_send_error_called);
 }
 
@@ -228,9 +253,9 @@ void test_auth_middleware_rejects_an_unknown_session(void)
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-    login_and_get_session_id(0x1234ABCD);
+    (void)login_and_get_session();
 
-    set_session_cookie(0xDEADBEEF);     // never issued
+    mock_esp_http_server_set_cookie("deadbeefdeadbeefdeadbeefdeadbeef");    // never issued
     TEST_ASSERT_FALSE(auth_middleware_check(&req));
     TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_httpd_resp_set_status_last);
 }
@@ -242,9 +267,9 @@ void test_auth_logout_invalidates_the_session(void)
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-    uint32_t session_id = login_and_get_session_id(0x1234ABCD);
+    session_cookie_t session = login_and_get_session();
 
-    set_session_cookie(session_id);
+    use_session(&session);
     TEST_ASSERT_TRUE(auth_middleware_check(&req));
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_logout_handler(&req));
@@ -267,7 +292,6 @@ void test_auth_login_with_the_factory_password_asks_for_a_new_one(void)
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
     mock_setting_items_set_pass("admin");
 
-    mock_esp_random_push(0x1234ABCD);
     mock_json_utils_set_credentials("admin", "admin");
     TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
 
@@ -282,7 +306,7 @@ void test_auth_login_with_a_changed_password_asks_for_nothing(void)
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-    login_and_get_session_id(0x1234ABCD);
+    (void)login_and_get_session();
 
     TEST_ASSERT_EQUAL_INT(0, mock_json_response_password_change_required);
 }
@@ -307,7 +331,8 @@ void test_auth_session_check_reports_the_factory_password(void)
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-    set_session_cookie(login_and_get_session_id(0x1234ABCD));
+    session_cookie_t session = login_and_get_session();
+    use_session(&session);
 
     mock_json_utils_reset();
     TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
@@ -422,6 +447,221 @@ void test_auth_successful_login_restores_the_free_attempts(void)
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, try_correct_login(), "the earlier failures must not add up");
 }
 
+// ===================================================================
+// Session ids, lifetime and dropping
+// ===================================================================
+
+static void count_hook_call(void)
+{
+    hook_calls++;
+}
+
+void test_auth_session_cookie_carries_128_random_bits(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the session id is 16 random bytes in lowercase hex");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_esp_random_push(0x03020100);
+    mock_esp_random_push(0x07060504);
+    mock_esp_random_push(0x0B0A0908);
+    mock_esp_random_push(0x0F0E0D0C);
+
+    session_cookie_t session = login_and_get_session();
+    TEST_ASSERT_EQUAL_STRING("000102030405060708090a0b0c0d0e0f", session.hex);
+    TEST_ASSERT_TRUE(session_is_valid(&session));
+}
+
+void test_auth_middleware_rejects_malformed_session_cookies(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - only an exact id of 32 lowercase hex digits is looked up");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t session = login_and_get_session();
+
+    session_cookie_t shorter = session;
+    shorter.hex[SESSION_ID_HEX_LEN - 1] = '\0';
+    TEST_ASSERT_FALSE_MESSAGE(session_is_valid(&shorter), "a prefix of a live id is no id");
+
+    char longer[SESSION_ID_HEX_LEN + 2] = {0};
+    snprintf(longer, sizeof(longer), "%s0", session.hex);
+    mock_esp_http_server_set_cookie(longer);
+    TEST_ASSERT_FALSE_MESSAGE(auth_middleware_check(&req), "a live id with a digit more is no id");
+
+    session_cookie_t upper = session;
+    for (int i = 0; i < SESSION_ID_HEX_LEN; i++) {
+        upper.hex[i] = (char)toupper((unsigned char)upper.hex[i]);
+    }
+    if (strcmp(upper.hex, session.hex) != 0) {
+        TEST_ASSERT_FALSE_MESSAGE(session_is_valid(&upper), "the id is compared as it was handed out");
+    }
+
+    mock_esp_http_server_set_cookie("00000000000000000000000000000000");
+    TEST_ASSERT_FALSE_MESSAGE(auth_middleware_check(&req), "all zero marks a free slot, never a session");
+
+    mock_esp_http_server_set_cookie("3141592653");
+    TEST_ASSERT_FALSE_MESSAGE(auth_middleware_check(&req), "a number as the old firmware gave out");
+
+    mock_esp_http_server_set_cookie("0001020304050607080g0a0b0c0d0e0f");
+    TEST_ASSERT_FALSE(auth_middleware_check(&req));
+
+    TEST_ASSERT_TRUE_MESSAGE(session_is_valid(&session), "the real id still works");
+}
+
+void test_auth_session_ends_a_day_after_the_login(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a session lives one day, used or not");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t session = login_and_get_session();
+
+    advance_time_ms(SESSION_LIFETIME_MS - 1);
+    TEST_ASSERT_TRUE_MESSAGE(session_is_valid(&session), "still within the day, and in use all along");
+
+    advance_time_ms(1);
+    TEST_ASSERT_FALSE_MESSAGE(session_is_valid(&session), "a day after the login the session is over");
+    TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_httpd_resp_set_status_last);
+
+    advance_time_ms(1);
+    TEST_ASSERT_FALSE(session_is_valid(&session));
+}
+
+void test_auth_drop_other_sessions_keeps_only_the_callers(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a credentials change ends every other session");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    auth_set_sessions_dropped_hook(count_hook_call);
+    session_cookie_t first = login_and_get_session();
+    session_cookie_t caller = login_and_get_session();
+    session_cookie_t third = login_and_get_session();
+
+    use_session(&caller);
+    auth_drop_other_sessions(&req);
+
+    TEST_ASSERT_TRUE_MESSAGE(session_is_valid(&caller), "the session that changed the credentials stays");
+    TEST_ASSERT_FALSE(session_is_valid(&first));
+    TEST_ASSERT_FALSE(session_is_valid(&third));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, hook_calls, "the sniffer must hear that sessions were dropped");
+}
+
+void test_auth_drop_all_sessions_ends_every_session(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a factory reset ends every session, the caller's too");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    auth_set_sessions_dropped_hook(count_hook_call);
+    session_cookie_t first = login_and_get_session();
+    session_cookie_t caller = login_and_get_session();
+
+    use_session(&caller);
+    auth_drop_all_sessions();
+
+    TEST_ASSERT_FALSE(session_is_valid(&caller));
+    TEST_ASSERT_FALSE(session_is_valid(&first));
+    TEST_ASSERT_EQUAL_INT(1, hook_calls);
+
+    session_cookie_t again = login_and_get_session();
+    TEST_ASSERT_TRUE_MESSAGE(session_is_valid(&again), "logging in again works");
+}
+
+void test_auth_drop_all_sessions_before_init_is_harmless(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the Config button may reset before the web server is up");
+    LOG_MESSAGE();
+
+    auth_drop_all_sessions();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t session = login_and_get_session();
+    TEST_ASSERT_TRUE(session_is_valid(&session));
+}
+
+void test_auth_sessions_survive_a_software_restart(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a reboot command or an update keeps the sessions");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t session = login_and_get_session();
+
+    auth_simulate_restart_for_test();
+    mock_esp_system_set_reset_reason(ESP_RST_SW);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+
+    TEST_ASSERT_TRUE(session_is_valid(&session));
+}
+
+void test_auth_sessions_from_before_a_power_loss_never_come_back(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a power-up clears the copy a later reboot would restore");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t session = login_and_get_session();
+
+    auth_simulate_restart_for_test();
+    mock_esp_system_set_reset_reason(ESP_RST_POWERON);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    TEST_ASSERT_FALSE(session_is_valid(&session));
+
+    // A reboot command right after the power-up, before anybody logged in again.
+    auth_simulate_restart_for_test();
+    mock_esp_system_set_reset_reason(ESP_RST_SW);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    TEST_ASSERT_FALSE(session_is_valid(&session));
+}
+
+void test_auth_dropped_sessions_stay_dropped_after_a_software_restart(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a reboot after a factory reset brings no session back");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t session = login_and_get_session();
+    auth_drop_all_sessions();
+
+    auth_simulate_restart_for_test();
+    mock_esp_system_set_reset_reason(ESP_RST_SW);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+
+    TEST_ASSERT_FALSE(session_is_valid(&session));
+}
+
+void test_auth_restored_session_lives_a_day_from_the_restart(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the clock starts again at a reboot, and so does the day");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t session = login_and_get_session();
+    advance_time_ms(SESSION_LIFETIME_MS - MS_PER_HOUR);
+
+    auth_simulate_restart_for_test();
+    mock_esp_timer_reset();
+    mock_esp_system_set_reset_reason(ESP_RST_SW);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+
+    advance_time_ms(SESSION_LIFETIME_MS - 1);
+    TEST_ASSERT_TRUE(session_is_valid(&session));
+    advance_time_ms(1);
+    TEST_ASSERT_FALSE(session_is_valid(&session));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -447,6 +687,17 @@ int main(void)
     RUN_TEST(test_auth_login_wait_is_per_client);
     RUN_TEST(test_auth_malformed_logins_are_not_counted_as_guesses);
     RUN_TEST(test_auth_successful_login_restores_the_free_attempts);
+
+    RUN_TEST(test_auth_session_cookie_carries_128_random_bits);
+    RUN_TEST(test_auth_middleware_rejects_malformed_session_cookies);
+    RUN_TEST(test_auth_session_ends_a_day_after_the_login);
+    RUN_TEST(test_auth_drop_other_sessions_keeps_only_the_callers);
+    RUN_TEST(test_auth_drop_all_sessions_ends_every_session);
+    RUN_TEST(test_auth_drop_all_sessions_before_init_is_harmless);
+    RUN_TEST(test_auth_sessions_survive_a_software_restart);
+    RUN_TEST(test_auth_sessions_from_before_a_power_loss_never_come_back);
+    RUN_TEST(test_auth_dropped_sessions_stay_dropped_after_a_software_restart);
+    RUN_TEST(test_auth_restored_session_lives_a_day_from_the_restart);
 
     return UNITY_END();
 }

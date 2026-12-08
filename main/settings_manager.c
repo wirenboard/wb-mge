@@ -104,6 +104,7 @@ static const setting_mapping_t rs485_bridge_mappings[] = {
 static esp_err_t add_rs485_settings_to_json(cJSON *parent);
 static bool validate_setting_from_json(cJSON *item, const char *setting_key);
 static bool nvs_str_equals(const char *nvs_key, const char *expected);
+static bool settings_request_changes_credentials(cJSON *request_json);
 
 // Helper function to add setting to JSON using automatic type detection
 static bool add_setting_to_json(cJSON *parent, const char *setting_key, const char *json_key) {
@@ -381,14 +382,22 @@ static bool validate_credentials(cJSON *request_json)
     const char *login = cJSON_IsString(login_item) ? login_item->valuestring : stored_login;
     const char *pass = cJSON_IsString(pass_item) ? pass_item->valuestring : stored_pass;
 
-    bool changes_credentials = (strncmp(login, stored_login, SETTING_ITEM_MAX_STR_LEN) != 0) ||
-                               (strncmp(pass, stored_pass, SETTING_ITEM_MAX_STR_LEN) != 0);
     const char *factory_pass = setting_items_get_default_value(KEY_PASS);
     bool is_factory_pass = (factory_pass != NULL) && (strncmp(pass, factory_pass, SETTING_ITEM_MAX_STR_LEN) == 0);
-    if (!changes_credentials || is_factory_pass) {
+    if (!settings_request_changes_credentials(request_json) || is_factory_pass) {
         return true;
     }
     return (strncmp(login, pass, SETTING_ITEM_MAX_STR_LEN) != 0);
+}
+
+// True when the request carries a login or a password other than the stored one; resending the
+// stored values, as the System page does with every save of its form, changes nothing.
+static bool settings_request_changes_credentials(cJSON *request_json)
+{
+    cJSON *login_item = cJSON_GetObjectItem(request_json, "login");
+    cJSON *pass_item = cJSON_GetObjectItem(request_json, "pass");
+    return (cJSON_IsString(login_item) && !nvs_str_equals(KEY_LOGIN, login_item->valuestring)) ||
+           (cJSON_IsString(pass_item) && !nvs_str_equals(KEY_PASS, pass_item->valuestring));
 }
 
 // Return parent's child object, or NULL if absent / not an object. parent may be NULL.
@@ -1053,6 +1062,9 @@ esp_err_t settings_post_handler(httpd_req_t *req)
 
     settings_save_timer_wait();
 
+    // Read before the write makes the request and the stored values equal.
+    bool changes_credentials = settings_request_changes_credentials(request_json);
+
     cJSON *response_json = NULL;
     esp_err_t result = settings_process_request_json(request_json, &response_json);
 
@@ -1060,6 +1072,12 @@ esp_err_t settings_post_handler(httpd_req_t *req)
         ESP_LOGE(TAG, "Failed to process settings request");
         json_utils_cleanup(request_json, NULL);
         return json_utils_send_error(req, "Failed to process settings request");
+    }
+
+    // Whoever else held a session no longer knows the login or the password: only the session
+    // that changed them stays. A request the device refused changed nothing.
+    if (changes_credentials && cJSON_IsTrue(cJSON_GetObjectItem(response_json, "success"))) {
+        auth_drop_other_sessions(req);
     }
 
     json_utils_send_response(req, request_json, response_json);

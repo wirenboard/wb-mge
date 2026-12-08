@@ -624,6 +624,12 @@ row the next attempt is possible after 1 s, and every further failure doubles th
 During the wait `POST /auth` refuses even the right password and says in `retry_after` how many
 seconds are left. A successful login clears the count.
 
+A login opens a session: the `session_id` cookie with a random 128-bit id. Up to 10 sessions live at
+once. A session ends a day after the login, on logout, when the login or the password is changed
+(every session except the one that changed them) and on a factory reset of the settings (every
+session). Sessions survive a reboot command and a firmware update, not a power loss. Dropping
+sessions also closes the sniffer WebSocket.
+
 ## Permanently Disabling Wi-Fi
 
 WB-MGE supports a one-way permanent Wi-Fi disable mode. When activated, the Wi-Fi hardware driver

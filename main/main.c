@@ -1,4 +1,5 @@
 #include "port_manager.h"
+#include "auth.h"
 #include "config.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -48,6 +49,7 @@ static void factory_reset(void)
 {
     ESP_LOGI(TAG, "Resetting all settings to factory defaults...");
     ESP_ERROR_CHECK(setting_items_set_defaults(false));
+    auth_drop_all_sessions();
 
     ESP_LOGI(TAG, "Factory reset completed! Settings will revert to defaults.");
     ESP_LOGI(TAG, "Device will continue running with default configuration.");

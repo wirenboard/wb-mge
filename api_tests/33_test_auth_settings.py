@@ -563,8 +563,8 @@ def test_st04_set_default_settings_restores_credentials(api):
         # Reset to factory defaults
         api.execute_command("set_default_settings")
 
-        # After set_default_settings the session is still valid (in-memory sessions are
-        # not wiped), so we can immediately query settings
+        # The reset ends every session; execute_command() has logged in again with the factory
+        # credentials, so the settings can be read straight away.
         settings = api.get_settings().json()
         assert settings.get("login") == WBMGEAPI.DEFAULT_LOGIN, \
             f"Login must be reset to '{WBMGEAPI.DEFAULT_LOGIN}' after set_default_settings"
@@ -572,7 +572,7 @@ def test_st04_set_default_settings_restores_credentials(api):
             f"Password must be reset to '{WBMGEAPI.DEFAULT_PASSWORD}' after set_default_settings"
 
     finally:
-        # Restore original settings; session is still valid so no re-auth needed
+        # Restore original settings in the session execute_command() opened after the reset
         api.update_settings(original_settings)
 
 

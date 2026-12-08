@@ -18,6 +18,9 @@ extern esp_err_t mock_setting_items_validate_error;
 extern int       mock_setting_items_save_call_count;
 void             mock_setting_items_reset(void);
 
+extern int       mock_auth_drop_other_sessions_called;
+void             mock_json_utils_set_request(cJSON *request);
+
 extern int       mock_settings_update_call_count;
 // What settings_update_with_status() reports back as the result of the synchronous runtime
 // cache-overlay apply; ESP_OK unless a test asks for a failure.
@@ -32,6 +35,7 @@ static void reset_all(void)
 {
     mock_setting_items_reset();
     mock_settings_update_reset();
+    mock_auth_drop_other_sessions_called = 0;
 }
 
 // Build a minimal valid request JSON containing a single top-level string field.
@@ -1470,6 +1474,73 @@ void test_new_password_different_from_the_login_is_saved(void)
     cJSON_Delete(resp);
 }
 
+// POST /settings through the handler: whoever else held a session no longer knows the credentials.
+static void post_settings(const char *body)
+{
+    httpd_req_t req = {0};
+    mock_json_utils_set_request(cJSON_Parse(body));
+    TEST_ASSERT_EQUAL(ESP_OK, settings_post_handler(&req));
+}
+
+void test_post_changing_the_password_drops_the_other_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A new password ends every other session");
+    LOG_MESSAGE();
+
+    post_settings("{\"pass\": \"operator12\"}");
+
+    TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_changing_the_login_drops_the_other_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A new login ends every other session");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"operator\"}");
+
+    TEST_ASSERT_EQUAL_STRING("operator", read_setting(KEY_LOGIN));
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_resending_the_stored_credentials_keeps_the_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The System page form resends the credentials: nobody is logged out");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"admin\", \"pass\": \"admin\", \"web_port\": 8080}");
+
+    TEST_ASSERT_EQUAL_STRING("8080", read_setting(KEY_WEB_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_refused_credentials_change_keeps_the_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A refused change changed nothing: nobody is logged out");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"operator1\", \"pass\": \"operator1\"}");
+
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_LOGIN));
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_other_settings_keep_the_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Settings other than the credentials log nobody out");
+    LOG_MESSAGE();
+
+    post_settings("{\"hostname\": \"my-device\"}");
+
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1538,6 +1609,12 @@ int main(void)
     RUN_TEST(test_login_back_to_admin_with_the_factory_password_is_accepted);
     RUN_TEST(test_unchanged_credentials_equal_to_each_other_do_not_block_other_settings);
     RUN_TEST(test_new_password_different_from_the_login_is_saved);
+
+    RUN_TEST(test_post_changing_the_password_drops_the_other_sessions);
+    RUN_TEST(test_post_changing_the_login_drops_the_other_sessions);
+    RUN_TEST(test_post_resending_the_stored_credentials_keeps_the_sessions);
+    RUN_TEST(test_post_refused_credentials_change_keeps_the_sessions);
+    RUN_TEST(test_post_other_settings_keep_the_sessions);
 
     return UNITY_END();
 }

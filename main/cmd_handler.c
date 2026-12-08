@@ -122,6 +122,9 @@ static esp_err_t cmd_execute(int cmd_code)
         if (setting_items_set_defaults(false) != ESP_OK) {
             result = ESP_FAIL;
         } else {
+            // The caller's session goes too: after the reset the web interface reloads the page and
+            // lands on the login, where the factory password asks for a new one.
+            auth_drop_all_sessions();
             settings_update();
             ESP_LOGI(TAG, "All default settings applied successfully");
         }

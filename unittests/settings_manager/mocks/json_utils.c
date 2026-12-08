@@ -1,9 +1,19 @@
 #include "json_utils.h"
 
+// The parsed body the next json_utils_receive_json() hands to the handler; taken over by it.
+static cJSON *mock_next_request = NULL;
+
+void mock_json_utils_set_request(cJSON *request)
+{
+    mock_next_request = request;
+}
+
 cJSON *json_utils_receive_json(httpd_req_t *req)
 {
     (void)req;
-    return NULL;
+    cJSON *request = mock_next_request;
+    mock_next_request = NULL;
+    return request;
 }
 
 void json_utils_send_response(httpd_req_t *req, cJSON *req_json, cJSON *resp_json)

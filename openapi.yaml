@@ -496,6 +496,7 @@ paths:
                 cmd:
                   type: string
                   enum: [reboot, set_default_settings]
+                  description: "set_default_settings also ends every session, the caller's included."
               required: [cmd]
       responses:
         '200':
@@ -1448,6 +1449,14 @@ components:
       type: apiKey
       in: cookie
       name: session_id
+      description: |
+        Set by a successful POST /auth: 128 random bits as 32 lowercase hex digits, with HttpOnly,
+        SameSite=Strict and Path=/. Up to 10 sessions live at once, the oldest giving way to a new
+        login. A session ends a day after its login, on POST /logout, when a POST /settings changes
+        the login or the password (every session except the one that sent it) and on a factory
+        reset of the settings (every session). Sessions survive a software restart (reboot
+        command, firmware update), not a power loss. Dropping sessions also closes the sniffer
+        WebSocket.
   responses:
     UnauthorizedError:
       description: Unauthorized - Session cookie required or invalid
