@@ -1320,6 +1320,156 @@ void test_port_mode_collision_out_of_range_index_ok(void)
 // Test runner
 // -------------------------------------------------------------------
 
+// ===================================================================
+// Web interface credentials
+// ===================================================================
+
+static char *read_setting(const char *key)
+{
+    static char value[SETTING_ITEM_MAX_STR_LEN];
+    memset(value, 0, sizeof(value));
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_read(key, value));
+    return value;
+}
+
+// The System page sends the password with every save of its form. A device whose password was set
+// before the length rule must still be able to save the port or the login with it.
+void test_unchanged_password_is_neither_revalidated_nor_rewritten(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "An unchanged password is let through as it is");
+    LOG_MESSAGE();
+
+    mock_setting_items_validate_error = ESP_ERR_INVALID_ARG;   // a value the rules would refuse
+    cJSON *req = make_request_string("pass", "admin");          // == the stored password
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE_MESSAGE(response_success(resp), "resending the stored password must not fail the request");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_setting_items_save_call_count, "nothing changed, nothing is written");
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+void test_changed_password_is_validated(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A new password goes through the validator");
+    LOG_MESSAGE();
+
+    mock_setting_items_validate_error = ESP_ERR_INVALID_ARG;
+    cJSON *req = make_request_string("pass", "short");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_FALSE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+void test_new_password_equal_to_the_login_is_rejected(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The password may not repeat the login");
+    LOG_MESSAGE();
+
+    cJSON *req = cJSON_CreateObject();
+    cJSON_AddStringToObject(req, "login", "operator1");
+    cJSON_AddStringToObject(req, "pass", "operator1");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_FALSE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("Password must differ from the login", response_error(resp));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("admin", read_setting(KEY_LOGIN), "nothing may be written");
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+void test_new_login_equal_to_the_stored_password_is_rejected(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The login may not become the password either");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "secret123"));
+    cJSON *req = make_request_string("login", "secret123");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_FALSE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("Password must differ from the login", response_error(resp));
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_LOGIN));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+// Putting the login back to "admin" while the password is still the factory "admin" returns to the
+// factory pair, which the web interface makes the user replace anyway; refusing it would strand a
+// device on a login nobody remembers.
+void test_login_back_to_admin_with_the_factory_password_is_accepted(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The login can go back to admin while the password is the factory one");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_LOGIN, "operator1"));
+    cJSON *req = make_request_string("login", "admin");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE_MESSAGE(response_success(resp), response_error(resp));
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_LOGIN));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+// admin/admin itself repeats the login. That pair is the factory one and the web interface makes
+// the user replace it, so it must not also block the rest of the System page form.
+void test_unchanged_credentials_equal_to_each_other_do_not_block_other_settings(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "admin/admin resent with a new port is accepted");
+    LOG_MESSAGE();
+
+    cJSON *req = cJSON_CreateObject();
+    cJSON_AddStringToObject(req, "login", "admin");
+    cJSON_AddStringToObject(req, "pass", "admin");
+    cJSON_AddNumberToObject(req, "web_port", 8080);
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("8080", read_setting(KEY_WEB_PORT));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+void test_new_password_different_from_the_login_is_saved(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A proper new password is saved");
+    LOG_MESSAGE();
+
+    cJSON *req = make_request_string("pass", "operator12");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1380,6 +1530,14 @@ int main(void)
     RUN_TEST(test_port_mode_collision_non_tcp_bridge_modes_never_collide);
     RUN_TEST(test_port_mode_collision_port2_onto_web_port_rejected);
     RUN_TEST(test_port_mode_collision_out_of_range_index_ok);
+
+    RUN_TEST(test_unchanged_password_is_neither_revalidated_nor_rewritten);
+    RUN_TEST(test_changed_password_is_validated);
+    RUN_TEST(test_new_password_equal_to_the_login_is_rejected);
+    RUN_TEST(test_new_login_equal_to_the_stored_password_is_rejected);
+    RUN_TEST(test_login_back_to_admin_with_the_factory_password_is_accepted);
+    RUN_TEST(test_unchanged_credentials_equal_to_each_other_do_not_block_other_settings);
+    RUN_TEST(test_new_password_different_from_the_login_is_saved);
 
     return UNITY_END();
 }

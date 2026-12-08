@@ -24,6 +24,22 @@ esp_err_t setting_items_read(const char *key, char *value)
     return ESP_ERR_NOT_FOUND;
 }
 
+const char *setting_items_get_default_value(const char *key)
+{
+    if (strcmp(key, KEY_PASS) == 0) {
+        return "admin";
+    }
+    if (strcmp(key, KEY_LOGIN) == 0) {
+        return "admin";
+    }
+    return NULL;
+}
+
+void mock_setting_items_set_pass(const char *pass)
+{
+    strncpy(mock_pass, pass, sizeof(mock_pass) - 1);
+}
+
 void mock_setting_items_reset(void)
 {
     mock_setting_items_read_should_fail = false;

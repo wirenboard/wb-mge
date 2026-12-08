@@ -7,6 +7,7 @@
 #define MAX_HOSTNAME_LEN                    31
 #define MAX_SSID_LEN                        31          // In ESP-IDF there is ssid[32], terminating '\0' included
 #define MAX_LOGIN_LEN                       31
+#define MIN_PASS_LEN                        8           // also keeps the factory "admin" from being set again
 #define MAX_PASS_LEN                        31
 #define MIN_WIFI_PASS_LEN                   8
 #define MAX_WIFI_PASS_LEN                   63
@@ -468,7 +469,7 @@ bool validate_password(const char *value)
     }
 
     size_t len = strlen(value);
-    if (len == 0) {
+    if (len < MIN_PASS_LEN) {
         return false;
     }
     if (len > MAX_PASS_LEN) {

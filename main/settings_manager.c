@@ -21,6 +21,8 @@ static const char *TAG = "settings_manager";
 // The cache_en change was saved but could not be applied to the running ports.
 #define WARNING_CODE_CACHE_APPLY    "cache_apply_failed"
 
+#define ERROR_PASS_EQUALS_LOGIN     "Password must differ from the login"
+
 typedef struct {
     const char *json_key;
     const char *setting_key;
@@ -101,6 +103,7 @@ static const setting_mapping_t rs485_bridge_mappings[] = {
 
 static esp_err_t add_rs485_settings_to_json(cJSON *parent);
 static bool validate_setting_from_json(cJSON *item, const char *setting_key);
+static bool nvs_str_equals(const char *nvs_key, const char *expected);
 
 // Helper function to add setting to JSON using automatic type detection
 static bool add_setting_to_json(cJSON *parent, const char *setting_key, const char *json_key) {
@@ -282,6 +285,18 @@ static bool validate_group_settings(cJSON *group_json, const setting_mapping_t *
     return true;
 }
 
+// The System page resends the password with every save of its form, and a password set before the
+// current rules (shorter than 8 characters, or the factory one) would then fail them and block the
+// port or login change it came with. Resending the stored password changes nothing, so it is
+// neither validated nor written.
+static bool is_unchanged_password(const setting_mapping_t *mapping, cJSON *item)
+{
+    if ((strcmp(mapping->setting_key, KEY_PASS) != 0) || !cJSON_IsString(item)) {
+        return false;
+    }
+    return nvs_str_equals(KEY_PASS, item->valuestring);
+}
+
 // Validate top-level settings in the request JSON.
 // Returns false on the first invalid field.
 static bool validate_top_level_settings(cJSON *request_json)
@@ -290,6 +305,9 @@ static bool validate_top_level_settings(cJSON *request_json)
         const setting_mapping_t *mapping = &top_level_mappings[i];
         if (cJSON_HasObjectItem(request_json, mapping->json_key)) {
             cJSON *item = cJSON_GetObjectItem(request_json, mapping->json_key);
+            if (is_unchanged_password(mapping, item)) {
+                continue;
+            }
             if (!validate_setting_from_json(item, mapping->setting_key)) {
                 return false;
             }
@@ -345,6 +363,32 @@ static bool effective_str_equals(cJSON *parent, const char *json_key, const char
         return strncmp(item->valuestring, expected, SETTING_ITEM_MAX_STR_LEN) == 0;
     }
     return nvs_str_equals(nvs_key, expected);
+}
+
+// The web interface password may not repeat the login. Checked only when the request changes one
+// of them: a pair saved before this rule must not block the other settings of the form that resends
+// it. The factory password is exempt: going back to admin/admin by restoring the login returns to
+// the factory pair, which the web interface makes the user replace anyway.
+static bool validate_credentials(cJSON *request_json)
+{
+    char stored_login[SETTING_ITEM_MAX_STR_LEN] = {0};
+    char stored_pass[SETTING_ITEM_MAX_STR_LEN] = {0};
+    (void)setting_items_read(KEY_LOGIN, stored_login);
+    (void)setting_items_read(KEY_PASS, stored_pass);
+
+    cJSON *login_item = cJSON_GetObjectItem(request_json, "login");
+    cJSON *pass_item = cJSON_GetObjectItem(request_json, "pass");
+    const char *login = cJSON_IsString(login_item) ? login_item->valuestring : stored_login;
+    const char *pass = cJSON_IsString(pass_item) ? pass_item->valuestring : stored_pass;
+
+    bool changes_credentials = (strncmp(login, stored_login, SETTING_ITEM_MAX_STR_LEN) != 0) ||
+                               (strncmp(pass, stored_pass, SETTING_ITEM_MAX_STR_LEN) != 0);
+    const char *factory_pass = setting_items_get_default_value(KEY_PASS);
+    bool is_factory_pass = (factory_pass != NULL) && (strncmp(pass, factory_pass, SETTING_ITEM_MAX_STR_LEN) == 0);
+    if (!changes_credentials || is_factory_pass) {
+        return true;
+    }
+    return (strncmp(login, pass, SETTING_ITEM_MAX_STR_LEN) != 0);
 }
 
 // Return parent's child object, or NULL if absent / not an object. parent may be NULL.
@@ -854,6 +898,13 @@ esp_err_t settings_process_request_json(cJSON *request_json, cJSON **response_js
         cJSON_AddStringToObject(*response_json, "error", "Invalid settings value");
         return ESP_OK; // Return OK so HTTP layer sends the error JSON
     }
+    if (!validate_credentials(request_json)) {
+        ESP_LOGE(TAG, "The new password repeats the login — rejecting request");
+        attach_warnings(*response_json, warnings);
+        cJSON_AddBoolToObject(*response_json, "success", false);
+        cJSON_AddStringToObject(*response_json, "error", ERROR_PASS_EQUALS_LOGIN);
+        return ESP_OK; // Return OK so HTTP layer sends the error JSON
+    }
     /* Phase 2: all fields valid — apply */
 
     // Write wifi_perm_disable to NVS and only consider the flag active after the write succeeds.
@@ -878,6 +929,9 @@ esp_err_t settings_process_request_json(cJSON *request_json, cJSON **response_js
         const setting_mapping_t *mapping = &top_level_mappings[i];
         if (cJSON_HasObjectItem(request_json, mapping->json_key)) {
             cJSON *item = cJSON_GetObjectItem(request_json, mapping->json_key);
+            if (is_unchanged_password(mapping, item)) {
+                continue;
+            }
             // Return early on NVS write failure so the client receives success:false
             // instead of a partial-write acknowledged as success.
             if (!save_setting_from_json(item, mapping->setting_key)) {

@@ -103,12 +103,11 @@ def test_session_management(api):
     """Session management test"""
     response = api.get_session()
     assert response.status_code == 200
-    # Handler must send Content-Length: 0 with no body
-    assert response.content == b"", (
-        f"GET /session body must be empty (Content-Length: 0), "
-        f"got {len(response.content)} byte(s): {response.content[:50]!r}"
+    # The web interface reads here, after a page reload, whether the factory password is still set.
+    assert response.json() == {"password_change_required": True}, (
+        f"GET /session must report the factory password, got {response.content[:80]!r}"
     )
-    print("✓ Session status check works, body is empty")
+    print("✓ Session status check works and reports the factory password")
 
     response = api.logout()
     assert response.status_code == 200
@@ -169,11 +168,13 @@ def test_password_change_flow(api):
         print("✓ New password accepted for re-authentication")
 
     finally:
+        # The factory password is too short to be set again, so the way back to it is the factory
+        # reset of the settings; every other setting is then put back as it was.
         try:
-            response = api.update_settings({"pass": original_password})
-            if response.status_code != 200:
-                api.auth(original_login, new_password)
-                api.update_settings({"pass": original_password})
+            response = api.execute_command("set_default_settings")
+            assert response.status_code == 200, f"set_default_settings: {response.status_code}"
+            response = api.update_settings(settings)
+            assert response.json().get("success") == True, f"settings not put back: {response.text}"
             print(f"✓ Original password restored")
         except Exception as exc:
             raise AssertionError(f"Failed to restore password: {exc}")

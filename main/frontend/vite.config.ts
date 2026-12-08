@@ -57,7 +57,8 @@ export default defineConfig(({ mode }) => {
         },
         {
           // Integration tests: Vue component mounting with happy-dom.
-          plugins: [vue(), svgLoader(), VueI18nPlugin({})],
+          // strictMessage off as in the build: the login page heading carries markup for v-html.
+          plugins: [vue(), svgLoader(), VueI18nPlugin({ strictMessage: false })],
           resolve: { alias: { '@': '/src' } },
           test: {
             name: 'integration',

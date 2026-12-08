@@ -510,15 +510,17 @@ void test_validate_password(void)
     LOG_MESSAGE();
 
     // Valid passwords
-    TEST_ASSERT_TRUE_MESSAGE(validate_password("admin"), "Simple password should be valid");
     TEST_ASSERT_TRUE_MESSAGE(validate_password("Password123!"), "Complex password should be valid");
-    TEST_ASSERT_TRUE_MESSAGE(validate_password(" "), "Single space password should be valid");
-    TEST_ASSERT_TRUE_MESSAGE(validate_password("~"), "Tilde password should be valid");
+    TEST_ASSERT_TRUE_MESSAGE(validate_password("12345678"), "8-character password should be valid (inclusive lower length bound)");
+    TEST_ASSERT_TRUE_MESSAGE(validate_password("        "), "8 spaces (0x20 lower printable bound) should be valid");
+    TEST_ASSERT_TRUE_MESSAGE(validate_password("~~~~~~~~"), "8 tildes (0x7E upper printable bound) should be valid");
     TEST_ASSERT_TRUE_MESSAGE(validate_password("1234567890123456789012345678901"), "31-character password should be valid");
 
     // Invalid passwords
     TEST_ASSERT_FALSE_MESSAGE(validate_password(NULL), "NULL password should be invalid");
     TEST_ASSERT_FALSE_MESSAGE(validate_password(""), "Empty password should be invalid");
+    TEST_ASSERT_FALSE_MESSAGE(validate_password("admin"), "The factory password is too short to be set again");
+    TEST_ASSERT_FALSE_MESSAGE(validate_password("1234567"), "7-character password should be invalid");
     TEST_ASSERT_FALSE_MESSAGE(validate_password("12345678901234567890123456789012"), "32-character password should be invalid");
 
     // Test non-printable ASCII characters (coverage for ASCII range check)
@@ -583,6 +585,10 @@ void test_validate_wifi_password(void)
 // validation is all-or-nothing that kills the whole import. sta_ssid was exactly that
 // case: an empty DEFAULT_STA_SSID bound to the AP-strict validate_ssid.
 //
+// The one deliberate exception is the web interface password: its factory value "admin" must not
+// be settable again, so its validator refuses it. Re-importing the device's own export still works
+// because POST /settings does not validate a password equal to the stored one (settings_manager).
+//
 // This lives in the setting_validators suite rather than next to the table because the
 // setting_items suite links mock validators that accept almost anything, so the same
 // loop there would prove nothing.
@@ -617,6 +623,12 @@ void test_setting_defaults_pass_their_validators(void)
         // The literal default stored in the table
         const char *table_default = setting_items_get_default_value(key);
         TEST_ASSERT_NOT_NULL_MESSAGE(table_default, "Default value should not be NULL");
+
+        if (strncmp(key, KEY_PASS, SETTING_ITEM_MAX_STR_LEN) == 0) {
+            TEST_ASSERT_EQUAL_INT_MESSAGE(ESP_ERR_INVALID_ARG, setting_items_validate(key, table_default),
+                                          "The factory web interface password must not be settable again");
+            continue;
+        }
         snprintf(log_message, sizeof(log_message),
                  "Table default '%s' of setting '%s' is rejected by its own validator", table_default, key);
         TEST_ASSERT_EQUAL_INT_MESSAGE(ESP_OK, setting_items_validate(key, table_default), log_message);

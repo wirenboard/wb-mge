@@ -17,6 +17,17 @@ paths:
   /auth:
     post:
       summary: Authenticate user
+      description: |
+        Password guessing is slowed down per client address: after 5 failed logins in a row the
+        client has to wait 1 s before its next attempt, twice as long after every further failure,
+        up to 60 s. A successful login clears the count. While the client waits, the request is
+        refused without checking the credentials — the right password included — with HTTP 200,
+        `auth: false` and the seconds left in `retry_after`. Requests without credentials are not
+        counted.
+
+        A successful login reports in `password_change_required` whether the password is still the
+        factory one. The web interface then makes the user set another password before anything
+        else; the API itself is not restricted.
       security: []  # Override global security - no auth required
       requestBody:
         required: true
@@ -51,16 +62,36 @@ paths:
                   error:
                     type: string
                     maxLength: 255
+                  password_change_required:
+                    type: boolean
+                    description: "Only with auth: true. The password is still the factory one."
+                  retry_after:
+                    type: integer
+                    minimum: 1
+                    maximum: 60
+                    description: "Only while the client has to wait: seconds left, rounded up."
               examples:
                 success:
                   summary: Successful authentication
                   value:
                     auth: true
+                    password_change_required: false
+                factory_password:
+                  summary: Successful authentication with the factory password
+                  value:
+                    auth: true
+                    password_change_required: true
                 failure:
                   summary: Failed authentication
                   value:
                     auth: false
                     error: "Invalid login or password"
+                waiting:
+                  summary: Refused, the client has to wait after too many failures
+                  value:
+                    auth: false
+                    error: "Too many failed login attempts"
+                    retry_after: 4
         '400':
           description: Bad request
           content:
@@ -80,6 +111,16 @@ paths:
       responses:
         '200':
           description: Authenticated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  password_change_required:
+                    type: boolean
+                    description: "The password is still the factory one."
+              example:
+                password_change_required: false
         '401':
           $ref: '#/components/responses/UnauthorizedError'
 
@@ -1601,10 +1642,15 @@ components:
           description: "Username, alphanumeric, underscore and hyphen"
         pass:
           type: string
-          minLength: 0
-          maxLength: 32
+          minLength: 8
+          maxLength: 31
           pattern: '^[ -~]*$'
-          description: "Password, printable ASCII characters"
+          description: |
+            Password, 8 to 31 printable ASCII characters, different from the login; otherwise the
+            request is refused with success: false ("Password must differ from the login" for the
+            latter). The factory password "admin" is therefore never accepted as a new one. Sending
+            the stored password back unchanged is accepted as it is, whatever its length, and the
+            login may change while the password is still the factory one, back to "admin" included.
         wifi:
           $ref: '#/components/schemas/WiFiSettings'
         ethernet:

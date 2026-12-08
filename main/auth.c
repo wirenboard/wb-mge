@@ -1,11 +1,14 @@
 #include "auth.h"
+#include "http_peer.h"
 #include "json_utils.h"
+#include "login_limiter.h"
 #include "setting_items.h"
 #include "cJSON.h"
 
 #include <assert.h>
 #include <esp_log.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <string.h>
 #include <errno.h>
 #include "array_size.h"
@@ -13,6 +16,7 @@
 
 
 #define MAX_SESSIONS            10
+#define AUTH_US_PER_MS          1000
 #define COOKIE_MAX_LEN          (11 + 10 + 35 + 1)   // "session_id=" (11) + uint32_max digits (10) + "; HttpOnly; SameSite=Strict; Path=/" (35) + '\0' (1)
 
 
@@ -22,6 +26,8 @@ typedef struct {
 } session_buffer_t;
 
 static const char *TAG = "auth";
+
+_Static_assert(HTTP_PEER_ADDR_LEN == LOGIN_LIMITER_CLIENT_LEN, "login_limiter takes the address http_peer writes");
 
 static session_buffer_t session_buffer = {
     .session_ids = {0},
@@ -162,6 +168,25 @@ static uint32_t generate_unique_session_id(void)
 }
 
 
+// True while the web interface password is still the factory one. The web interface then makes
+// the user set another password before anything else; the API itself keeps working, so the scripts
+// that log in with the factory password (production test, OTA from make) are not broken.
+static bool password_change_required(void)
+{
+    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
+    const char *default_pass = setting_items_get_default_value(KEY_PASS);
+
+    if ((default_pass == NULL) || (setting_items_read(KEY_PASS, pass) != ESP_OK)) {
+        return false;
+    }
+    return (strncmp(pass, default_pass, SETTING_ITEM_MAX_STR_LEN) == 0);
+}
+
+static int64_t auth_now_ms(void)
+{
+    return (esp_timer_get_time() / AUTH_US_PER_MS);
+}
+
 static uint32_t authorization(char *login_req, char *pass_req)
 {
     ESP_LOGD(TAG, "Authorization attempt");
@@ -275,6 +300,29 @@ esp_err_t auth_login_handler(httpd_req_t *req)
         return json_utils_send_error(req, "Login request is too large");
     }
 
+    // A client that has to wait is refused before its credentials are even read, so a correct
+    // password sent during the wait does not get in either. The answer is still 200 with
+    // "auth": false, as for any refused login, plus the seconds left in "retry_after".
+    uint8_t client[HTTP_PEER_ADDR_LEN] = {0};
+    (void)http_peer_get_addr(req, client);  // on failure every such client shares the zero address
+
+    session_lock();
+    uint32_t wait_seconds = login_limiter_wait_seconds(client, auth_now_ms());
+    session_unlock();
+
+    if (wait_seconds > 0) {
+        ESP_LOGW(TAG, "Login refused, the client has to wait %" PRIu32 " s more", wait_seconds);
+        cJSON *locked_json = cJSON_CreateObject();
+        if (locked_json == NULL) {
+            return json_utils_send_error(req, "Failed to create response");
+        }
+        cJSON_AddBoolToObject(locked_json, "auth", false);
+        cJSON_AddStringToObject(locked_json, "error", "Too many failed login attempts");
+        cJSON_AddNumberToObject(locked_json, "retry_after", wait_seconds);
+        json_utils_send_response(req, NULL, locked_json);
+        return ESP_OK;
+    }
+
     cJSON *request_json = json_utils_receive_json(req);
     if (request_json == NULL) {
         return json_utils_send_error(req, "Invalid login request JSON");
@@ -291,6 +339,11 @@ esp_err_t auth_login_handler(httpd_req_t *req)
         if ((login_req->type == cJSON_String) && (pass_req->type == cJSON_String)) {
             session_lock();
             uint32_t session_id = authorization(login_req->valuestring, pass_req->valuestring);
+            if (session_id != 0) {
+                login_limiter_record_success(client);
+            } else {
+                login_limiter_record_failure(client, auth_now_ms());
+            }
             session_unlock();
             if (session_id != 0) {
                 result = set_cookie_session_id(req, session_id, cookie_header);
@@ -305,6 +358,9 @@ esp_err_t auth_login_handler(httpd_req_t *req)
     }
 
     cJSON_AddBoolToObject(response_json, "auth", result);
+    if (result) {
+        cJSON_AddBoolToObject(response_json, "password_change_required", password_change_required());
+    }
     json_utils_send_response(req, request_json, response_json);
     return ESP_OK;
 }
@@ -337,7 +393,14 @@ esp_err_t auth_session_check_handler(httpd_req_t *req)
     if (!auth_middleware_check(req)) {
         return ESP_OK;
     }
-    httpd_resp_send(req, NULL, 0);
+
+    // The web interface asks here after a page reload whether the password still has to be changed.
+    cJSON *response_json = cJSON_CreateObject();
+    if (response_json == NULL) {
+        return json_utils_send_error(req, "Failed to create response");
+    }
+    cJSON_AddBoolToObject(response_json, "password_change_required", password_change_required());
+    json_utils_send_response(req, NULL, response_json);
     return ESP_OK;
 }
 
@@ -347,6 +410,7 @@ void auth_reset_for_test(void)
     memset(&session_buffer, 0, sizeof(session_buffer));
     memset(&backup_session_ids[0], 0, sizeof(backup_session_ids));
     backup_current_index = 0;
+    login_limiter_reset();
     session_mutex = NULL;   // "not initialized yet": the next auth_init() runs the full boot path
 }
 #endif /* __unittest_env__ */

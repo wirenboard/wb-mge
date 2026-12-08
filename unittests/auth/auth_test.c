@@ -3,7 +3,9 @@
 
 #include "auth.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/semphr.h"
+#include "login_limiter.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +22,14 @@ void mock_esp_random_reset(void);
 void mock_esp_random_push(uint32_t value);
 
 void mock_setting_items_reset(void);
+void mock_setting_items_set_pass(const char *pass);
+
+void mock_http_peer_reset(void);
+void mock_http_peer_set_ipv4_client(uint8_t last_byte);
+
+extern int mock_json_response_password_change_required;
+extern int mock_json_response_retry_after;
+extern const char *mock_json_response_error;
 
 extern int mock_json_response_auth;
 extern int mock_json_response_logout;
@@ -42,6 +52,8 @@ void setUp(void)
     mock_setting_items_reset();
     mock_json_utils_reset();
     mock_esp_http_server_reset();
+    mock_http_peer_reset();
+    mock_esp_timer_reset();
     auth_reset_for_test();
 
     memset(&req, 0, sizeof(req));
@@ -60,6 +72,32 @@ static uint32_t login_and_get_session_id(uint32_t random_value)
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_json_response_auth, "the login must be accepted");
     TEST_ASSERT_NOT_NULL_MESSAGE(mock_httpd_resp_set_hdr_last_value, "a session cookie must be set");
     return random_value;
+}
+
+// Send one login with wrong credentials and check it was refused as such.
+static void fail_login(void)
+{
+    mock_json_utils_reset();
+    mock_json_utils_set_credentials("admin", "not-the-password");
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_json_response_auth, "the wrong password must be refused");
+    TEST_ASSERT_EQUAL_STRING("Invalid login or password", mock_json_response_error);
+}
+
+// Send one login with the right credentials; returns the "auth" flag of the answer.
+static int try_correct_login(void)
+{
+    mock_json_utils_reset();
+    mock_esp_http_server_reset();
+    mock_esp_random_push(0x1234ABCD);
+    mock_json_utils_set_credentials("admin", "wirenboard");
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+    return mock_json_response_auth;
+}
+
+static void advance_time_ms(uint64_t ms)
+{
+    mock_esp_timer_get_time_value += ms * 1000;
 }
 
 // Point the next request at a session id, as the browser's Cookie header would.
@@ -216,6 +254,174 @@ void test_auth_logout_invalidates_the_session(void)
         "the session id must stop working once it was logged out");
 }
 
+// ===================================================================
+// Factory password
+// ===================================================================
+
+void test_auth_login_with_the_factory_password_asks_for_a_new_one(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the factory password is reported");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("admin");
+
+    mock_esp_random_push(0x1234ABCD);
+    mock_json_utils_set_credentials("admin", "admin");
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_json_response_auth, "the factory password still logs in");
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_password_change_required);
+}
+
+void test_auth_login_with_a_changed_password_asks_for_nothing(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a changed password is not reported");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    login_and_get_session_id(0x1234ABCD);
+
+    TEST_ASSERT_EQUAL_INT(0, mock_json_response_password_change_required);
+}
+
+void test_auth_failed_login_says_nothing_about_the_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a refused login does not tell whether the password is the factory one");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("admin");
+
+    fail_login();
+    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_password_change_required);
+}
+
+void test_auth_session_check_reports_the_factory_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - GET /session reports the factory password");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    set_session_cookie(login_and_get_session_id(0x1234ABCD));
+
+    mock_json_utils_reset();
+    TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
+    TEST_ASSERT_EQUAL_INT(0, mock_json_response_password_change_required);
+
+    mock_setting_items_set_pass("admin");
+    mock_json_utils_reset();
+    TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_password_change_required);
+}
+
+void test_auth_session_check_without_a_session_says_nothing(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - GET /session without a session is a bare 401");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("admin");
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
+    TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_httpd_resp_set_status_last);
+    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_password_change_required);
+}
+
+// ===================================================================
+// Password guessing
+// ===================================================================
+
+void test_auth_login_locks_the_client_after_the_free_attempts(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - after the free attempts even the right password waits");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    for (int i = 0; i < LOGIN_LIMITER_FREE_ATTEMPTS; i++) {
+        fail_login();
+    }
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, try_correct_login(), "a waiting client is refused whatever it sends");
+    TEST_ASSERT_EQUAL_STRING("Too many failed login attempts", mock_json_response_error);
+    TEST_ASSERT_EQUAL_INT(LOGIN_LIMITER_FIRST_LOCK_MS / 1000, mock_json_response_retry_after);
+    TEST_ASSERT_NULL_MESSAGE(mock_httpd_resp_set_hdr_last_value, "no session cookie may be handed out");
+}
+
+void test_auth_login_works_again_once_the_wait_is_over(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the right password gets in after the wait");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    for (int i = 0; i < LOGIN_LIMITER_FREE_ATTEMPTS; i++) {
+        fail_login();
+    }
+
+    advance_time_ms(LOGIN_LIMITER_FIRST_LOCK_MS);
+    TEST_ASSERT_EQUAL_INT(1, try_correct_login());
+    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_retry_after);
+}
+
+void test_auth_login_wait_is_per_client(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a guessing client does not lock out another one");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_http_peer_set_ipv4_client(10);
+    for (int i = 0; i < LOGIN_LIMITER_FREE_ATTEMPTS; i++) {
+        fail_login();
+    }
+    TEST_ASSERT_EQUAL_INT(0, try_correct_login());
+
+    mock_http_peer_set_ipv4_client(20);
+    TEST_ASSERT_EQUAL_INT(1, try_correct_login());
+}
+
+void test_auth_malformed_logins_are_not_counted_as_guesses(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - requests without credentials do not lock the client");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    for (int i = 0; i < (LOGIN_LIMITER_FREE_ATTEMPTS * 2); i++) {
+        mock_json_utils_reset();
+        mock_json_utils_set_credentials("admin", NULL);
+        TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+        TEST_ASSERT_EQUAL_STRING("No login or password in request", mock_json_response_error);
+    }
+
+    TEST_ASSERT_EQUAL_INT(1, try_correct_login());
+}
+
+void test_auth_successful_login_restores_the_free_attempts(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a successful login forgets the earlier failures");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    for (int i = 0; i < (LOGIN_LIMITER_FREE_ATTEMPTS - 1); i++) {
+        fail_login();
+    }
+    TEST_ASSERT_EQUAL_INT(1, try_correct_login());
+
+    for (int i = 0; i < (LOGIN_LIMITER_FREE_ATTEMPTS - 1); i++) {
+        fail_login();
+    }
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, try_correct_login(), "the earlier failures must not add up");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -229,6 +435,18 @@ int main(void)
     RUN_TEST(test_auth_login_accepts_a_body_at_the_size_limit);
     RUN_TEST(test_auth_middleware_rejects_an_unknown_session);
     RUN_TEST(test_auth_logout_invalidates_the_session);
+
+    RUN_TEST(test_auth_login_with_the_factory_password_asks_for_a_new_one);
+    RUN_TEST(test_auth_login_with_a_changed_password_asks_for_nothing);
+    RUN_TEST(test_auth_failed_login_says_nothing_about_the_password);
+    RUN_TEST(test_auth_session_check_reports_the_factory_password);
+    RUN_TEST(test_auth_session_check_without_a_session_says_nothing);
+
+    RUN_TEST(test_auth_login_locks_the_client_after_the_free_attempts);
+    RUN_TEST(test_auth_login_works_again_once_the_wait_is_over);
+    RUN_TEST(test_auth_login_wait_is_per_client);
+    RUN_TEST(test_auth_malformed_logins_are_not_counted_as_guesses);
+    RUN_TEST(test_auth_successful_login_restores_the_free_attempts);
 
     return UNITY_END();
 }

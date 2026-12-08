@@ -394,7 +394,7 @@ const updateInterface = () => {
                   :autocomplete="isChanged(['pass']) ? 'new-password' : 'off'"
                   name="new-password"
                   pattern="^[\x20-\x7E]+$"
-                  minlength="1"
+                  minlength="8"
                   maxlength="31"
                   required
                   @input="(ev: Event) => onCustomValidation(ev, t('wrong_password_pattern'))"
@@ -610,7 +610,7 @@ const updateInterface = () => {
     "support": "Support",
     "website": "Buy devices",
     "wrong_username_pattern": "Use only Latin letters, numbers, hyphens, and underscores",
-    "wrong_password_pattern": "Use only Latin letters, numbers, spaces, and special characters",
+    "wrong_password_pattern": "8 to 31 characters: Latin letters, numbers, spaces, and special characters",
     "heap_info": "Heap used(hwm)/all",
     "kb": "KB",
     "psram_available": "{kb}",
@@ -678,7 +678,7 @@ const updateInterface = () => {
     "support": "Техподдержка",
     "website": "Купить устройства",
     "wrong_username_pattern": "Используйте только латиницу, цифры, дефисы и нижние подчеркивания",
-    "wrong_password_pattern": "Используйте только латиницу, цифры, пробелы и спецсимволы",
+    "wrong_password_pattern": "От 8 до 31 символа: латиница, цифры, пробелы и спецсимволы",
     "heap_info": "Память свободная(минимум)/всего",
     "kb": "КБ",
     "psram_available": "{kb}",
@@ -746,7 +746,7 @@ const updateInterface = () => {
     "support": "Қолдау",
     "website": "Құрылғыларды сатып алу",
     "wrong_username_pattern": "Тек латын әріптері, сандар, дефис және астыңғы сызықша қолданыңыз",
-    "wrong_password_pattern": "Тек латын әріптері, сандар, бос орындар және арнайы таңбалар қолданыңыз",
+    "wrong_password_pattern": "8-ден 31-ге дейін таңба: латын әріптері, сандар, бос орындар және арнайы таңбалар",
     "heap_info": "Жад своб(мин)/барлығы",
     "kb": "КБ",
     "psram_available": "{kb}",
@@ -814,7 +814,7 @@ const updateInterface = () => {
     "support": "Supporto",
     "website": "Acquista dispositivi",
     "wrong_username_pattern": "Usa solo lettere latine, numeri, trattini e underscore",
-    "wrong_password_pattern": "Usa solo lettere latine, numeri, spazi e caratteri speciali",
+    "wrong_password_pattern": "Da 8 a 31 caratteri: lettere latine, numeri, spazi e caratteri speciali",
     "heap_info": "Heap lib(min)/tot",
     "kb": "KB",
     "psram_available": "{kb}",
@@ -882,7 +882,7 @@ const updateInterface = () => {
     "support": "Support",
     "website": "Geräte kaufen",
     "wrong_username_pattern": "Nur lateinische Buchstaben, Zahlen, Bindestriche und Unterstriche verwenden",
-    "wrong_password_pattern": "Nur lateinische Buchstaben, Zahlen, Leerzeichen und Sonderzeichen verwenden",
+    "wrong_password_pattern": "8 bis 31 Zeichen: lateinische Buchstaben, Zahlen, Leerzeichen und Sonderzeichen",
     "heap_info": "Heap frei(Min)/ges",
     "kb": "KB",
     "psram_available": "{kb}",

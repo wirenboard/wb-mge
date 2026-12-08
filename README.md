@@ -608,6 +608,22 @@ Opened by any other name — a name from the company DNS, a dynamic DNS name of 
 the device answers `421 Misdirected Request` with a short explanation in Russian and English. Open
 it by its IP address and add that name to **Allowed names**.
 
+## Logging In to the Web Interface
+
+The factory login and password are `admin`/`admin`. After a login with the factory password the
+web interface asks for a new one at once and lets the user go nowhere else until it is changed.
+The API keeps working as before: scripts that log in with the factory password are not broken, and
+`POST /auth` and `GET /session` report it in `password_change_required`.
+
+A new password is 8 to 31 printable ASCII characters and differs from the login, so `admin` cannot
+be set again; only a factory reset of the settings (the Config button or the
+`set_default_settings` command) brings it back.
+
+Password guessing is slowed down for every client address separately: after 5 failed logins in a
+row the next attempt is possible after 1 s, and every further failure doubles the wait, up to 60 s.
+During the wait `POST /auth` refuses even the right password and says in `retry_after` how many
+seconds are left. A successful login clears the count.
+
 ## Permanently Disabling Wi-Fi
 
 WB-MGE supports a one-way permanent Wi-Fi disable mode. When activated, the Wi-Fi hardware driver

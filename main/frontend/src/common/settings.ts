@@ -23,9 +23,10 @@ const warningAlertMessage = (warning: SettingsWarning): string =>
 // the same thing to the user as the generic sentence does and say it in untranslated English.
 const ERROR_MESSAGES: Record<string, string> = {
   'Invalid settings value': 'error_invalid_settings_value',
+  'Password must differ from the login': 'error_password_equals_login',
 };
 
-const settingsErrorMessage = (deviceError?: string): string =>
+export const settingsErrorMessage = (deviceError?: string): string =>
   (deviceError === undefined ? undefined : ERROR_MESSAGES[deviceError]) ?? 'settings_rejected';
 
 // The device accepted the settings, only the read-back that follows the POST failed. Callers that
