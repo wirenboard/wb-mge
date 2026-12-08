@@ -4,6 +4,11 @@
 #include <esp_err.h>
 #include <stdbool.h>
 
+// Largest POST /auth body accepted. Login and password are at most 31 characters each
+// (setting_validators.c), so even with every quote and backslash escaped the request stays near
+// 115 bytes; the margin covers whitespace. Anything larger is refused before it is parsed.
+#define AUTH_LOGIN_MAX_BODY_LEN     256
+
 esp_err_t auth_init(void);
 
 // HTTP handler for authentication/login endpoint

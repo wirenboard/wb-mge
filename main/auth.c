@@ -271,7 +271,7 @@ esp_err_t auth_login_handler(httpd_req_t *req)
 {
     ESP_LOGD(TAG, "Login request received");
 
-    if (req->content_len > JSON_UTILS_REQ_RECV_BUF_SIZE) {
+    if (req->content_len > AUTH_LOGIN_MAX_BODY_LEN) {
         return json_utils_send_error(req, "Login request is too large");
     }
 

@@ -23,6 +23,7 @@ void mock_setting_items_reset(void);
 
 extern int mock_json_response_auth;
 extern int mock_json_response_logout;
+extern int mock_json_utils_send_error_called;
 void mock_json_utils_reset(void);
 void mock_json_utils_set_credentials(const char *login, const char *pass);
 
@@ -152,6 +153,36 @@ void test_auth_login_with_wrong_password_is_rejected(void)
     TEST_ASSERT_NULL_MESSAGE(mock_httpd_resp_set_hdr_last_value, "no session cookie may be handed out");
 }
 
+void test_auth_login_rejects_a_body_over_the_size_limit(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a login body over the limit is refused unparsed");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+
+    mock_json_utils_set_credentials("admin", "wirenboard");
+    req.content_len = AUTH_LOGIN_MAX_BODY_LEN + 1;
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_json_utils_send_error_called, "an error response must be sent");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(-1, mock_json_response_auth, "the body must not be parsed into a login");
+    TEST_ASSERT_NULL_MESSAGE(mock_httpd_resp_set_hdr_last_value, "no session cookie may be handed out");
+}
+
+void test_auth_login_accepts_a_body_at_the_size_limit(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a login body exactly at the limit is accepted");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+
+    req.content_len = AUTH_LOGIN_MAX_BODY_LEN;
+    login_and_get_session_id(0x1234ABCD);
+    TEST_ASSERT_EQUAL_INT(0, mock_json_utils_send_error_called);
+}
+
 void test_auth_middleware_rejects_an_unknown_session(void)
 {
     LOG_MESSAGE();
@@ -194,6 +225,8 @@ int main(void)
     RUN_TEST(test_auth_init_keeps_the_sessions_across_an_http_server_restart);
 
     RUN_TEST(test_auth_login_with_wrong_password_is_rejected);
+    RUN_TEST(test_auth_login_rejects_a_body_over_the_size_limit);
+    RUN_TEST(test_auth_login_accepts_a_body_at_the_size_limit);
     RUN_TEST(test_auth_middleware_rejects_an_unknown_session);
     RUN_TEST(test_auth_logout_invalidates_the_session);
 

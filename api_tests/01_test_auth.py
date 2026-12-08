@@ -179,6 +179,8 @@ def test_password_change_flow(api):
             raise AssertionError(f"Failed to restore password: {exc}")
 
 
+# Must match AUTH_LOGIN_MAX_BODY_LEN in main/auth.h.
+AUTH_LOGIN_MAX_BODY_LEN = 256
 # Nesting depth that overflowed the 6 KB httpd task stack in the recursive JSON parser when the
 # parser was left at its stock limit of 1000 levels (depth 50 still parsed fine on hardware).
 DEEP_JSON_NESTING = 100
@@ -190,6 +192,8 @@ def test_login_rejects_deeply_nested_json(api):
         f'{{"login":"{WBMGEAPI.DEFAULT_LOGIN}","pass":"{WBMGEAPI.DEFAULT_PASSWORD}",'
         f'"extra":{"[" * DEEP_JSON_NESTING}{"]" * DEEP_JSON_NESTING}}}'
     )
+    # Stay under the body size limit, so the request reaches the JSON parser at all.
+    assert len(body) <= AUTH_LOGIN_MAX_BODY_LEN
 
     fresh_session = requests.Session()
     response = fresh_session.post(f"{api.base_url}/auth", data=body,
@@ -201,3 +205,19 @@ def test_login_rejects_deeply_nested_json(api):
     response = fresh_session.get(f"{api.base_url}/hostname", timeout=30)
     assert response.status_code == 200, f"Server must keep running, GET /hostname returned {response.status_code}"
     print("✓ Server keeps serving requests after the deeply nested login JSON")
+
+
+def test_login_rejects_a_body_over_the_size_limit(api):
+    """POST /auth must refuse a body over AUTH_LOGIN_MAX_BODY_LEN even when the credentials are right"""
+    prefix = f'{{"login":"{WBMGEAPI.DEFAULT_LOGIN}","pass":"{WBMGEAPI.DEFAULT_PASSWORD}","pad":"'
+    suffix = '"}'
+    body = prefix + "x" * (AUTH_LOGIN_MAX_BODY_LEN + 1 - len(prefix) - len(suffix)) + suffix
+    assert len(body) == AUTH_LOGIN_MAX_BODY_LEN + 1
+
+    fresh_session = requests.Session()
+    response = fresh_session.post(f"{api.base_url}/auth", data=body,
+                                  headers={"Content-Type": "application/json"}, timeout=30)
+    assert response.status_code == 400, \
+        f"A {len(body)}-byte login body must be refused, got {response.status_code}: {response.text[:200]}"
+    assert "session_id" not in fresh_session.cookies, "No session may be opened for an oversized body"
+    print(f"✓ A {len(body)}-byte login body is refused with 400")
