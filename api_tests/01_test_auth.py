@@ -177,3 +177,27 @@ def test_password_change_flow(api):
             print(f"✓ Original password restored")
         except Exception as exc:
             raise AssertionError(f"Failed to restore password: {exc}")
+
+
+# Nesting depth that overflowed the 6 KB httpd task stack in the recursive JSON parser when the
+# parser was left at its stock limit of 1000 levels (depth 50 still parsed fine on hardware).
+DEEP_JSON_NESTING = 100
+
+
+def test_login_rejects_deeply_nested_json(api):
+    """POST /auth must answer deeply nested JSON with 400 and keep serving requests afterwards"""
+    body = (
+        f'{{"login":"{WBMGEAPI.DEFAULT_LOGIN}","pass":"{WBMGEAPI.DEFAULT_PASSWORD}",'
+        f'"extra":{"[" * DEEP_JSON_NESTING}{"]" * DEEP_JSON_NESTING}}}'
+    )
+
+    fresh_session = requests.Session()
+    response = fresh_session.post(f"{api.base_url}/auth", data=body,
+                                  headers={"Content-Type": "application/json"}, timeout=30)
+    assert response.status_code == 400, \
+        f"Login JSON nested {DEEP_JSON_NESTING} levels deep must be rejected, got {response.status_code}"
+    print(f"✓ Login JSON nested {DEEP_JSON_NESTING} levels deep is rejected with 400")
+
+    response = fresh_session.get(f"{api.base_url}/hostname", timeout=30)
+    assert response.status_code == 200, f"Server must keep running, GET /hostname returned {response.status_code}"
+    print("✓ Server keeps serving requests after the deeply nested login JSON")

@@ -1,10 +1,21 @@
 #include "json_utils.h"
 
+#include <assert.h>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <esp_http_server.h>
 #include <stdlib.h>
 #include <string.h>
+
+// Deepest nesting cJSON may recurse into on the httpd task stack (STACK_SIZE in http_server.c)
+// with a wide margin: a nesting level costs the parser about 64 bytes of stack, and 50 levels
+// still parse fine on hardware.
+#define JSON_UTILS_MAX_SAFE_NESTING     32
+
+// CJSON_NESTING_LIMIT is set for the whole build in the top-level CMakeLists.txt. Without it
+// cJSON.h falls back to 1000 levels, deep enough to overflow the httpd task stack.
+static_assert(CJSON_NESTING_LIMIT <= JSON_UTILS_MAX_SAFE_NESTING,
+              "CJSON_NESTING_LIMIT must be set build-wide and stay within the httpd task stack");
 
 static const char *TAG = "json_utils";
 
