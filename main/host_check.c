@@ -13,6 +13,7 @@
 #define HOST_CHECK_PRINTABLE_FIRST      0x20
 #define HOST_CHECK_PRINTABLE_LAST       0x7E
 #define HOST_CHECK_REPLACEMENT_CHAR     '?'
+#define HOST_CHECK_SCHEME_SEPARATOR     "://"
 
 // Name part of a Host header value: no brackets, no port, no trailing dot.
 typedef struct {
@@ -67,6 +68,33 @@ bool host_check_is_allowed(const char *host, const char *hostname, const char *a
         return true;
     }
     return host_check_is_in_list(&name, allowed_names);
+}
+
+bool host_check_origin_is_allowed(const char *origin, const char *host)
+{
+    if ((origin == NULL) || (origin[0] == '\0')) {
+        return true;
+    }
+    if ((host == NULL) || (strlen(host) > HOST_CHECK_MAX_HOST_LEN) || (strlen(origin) > HOST_CHECK_MAX_ORIGIN_LEN)) {
+        return false;
+    }
+
+    // An origin is "scheme://name[:port]", without a path or user name; split() refuses those.
+    const char *authority = strstr(origin, HOST_CHECK_SCHEME_SEPARATOR);
+    if (authority == NULL) {
+        return false;
+    }
+    authority += strlen(HOST_CHECK_SCHEME_SEPARATOR);
+
+    host_check_name_t origin_name;
+    host_check_name_t host_name;
+    if (!host_check_split(authority, &origin_name) || !host_check_split(host, &host_name)) {
+        return false;
+    }
+    if (origin_name.is_bracketed != host_name.is_bracketed) {
+        return false;
+    }
+    return host_check_name_equals(&origin_name, host_name.start, host_name.len);
 }
 
 void host_check_name_for_reply(const char *host, char *out, size_t out_size)

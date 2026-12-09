@@ -220,6 +220,95 @@ void test_host_check_name_for_reply_is_cut(void)
     TEST_ASSERT_EQUAL_STRING("", out);
 }
 
+static void assert_origin_allowed(const char *origin, const char *host)
+{
+    char message[300];
+    snprintf(message, sizeof(message), "Origin \"%s\" with Host \"%s\" must be let through", origin, host);
+    TEST_ASSERT_TRUE_MESSAGE(host_check_origin_is_allowed(origin, host), message);
+}
+
+static void assert_origin_refused(const char *origin, const char *host)
+{
+    char message[300];
+    snprintf(message, sizeof(message), "Origin \"%s\" with Host \"%s\" must be refused", origin, host);
+    TEST_ASSERT_FALSE_MESSAGE(host_check_origin_is_allowed(origin, host), message);
+}
+
+void test_origin_check_lets_through_a_request_without_origin(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - scripts send no Origin");
+
+    TEST_ASSERT_TRUE(host_check_origin_is_allowed(NULL, "10.42.0.157"));
+    TEST_ASSERT_TRUE(host_check_origin_is_allowed("", "10.42.0.157"));
+    TEST_ASSERT_TRUE(host_check_origin_is_allowed(NULL, NULL));
+}
+
+void test_origin_check_lets_through_the_device_own_pages(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - the page and the request name the same host");
+
+    assert_origin_allowed("http://10.42.0.157", "10.42.0.157");
+    assert_origin_allowed("http://10.42.0.157:8080", "10.42.0.157:8080");
+    assert_origin_allowed("http://127.0.0.1:18080", "127.0.0.1:18080");
+    assert_origin_allowed("http://WB-MGE-1DB547.local", "wb-mge-1db547.local.");
+    assert_origin_allowed("http://[fe80::1]:8080", "[FE80::1]:8080");
+    assert_origin_allowed("http://mge.lab.example", "mge.lab.example");
+}
+
+// A proxy in front of the device may serve it over HTTPS and on another port.
+void test_origin_check_ignores_the_scheme_and_the_ports(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - scheme and ports are not compared");
+
+    assert_origin_allowed("https://mge.lab.example", "mge.lab.example");
+    assert_origin_allowed("https://mge.lab.example:8443", "mge.lab.example:80");
+    assert_origin_allowed("http://localhost:5173", "localhost:21000");
+}
+
+void test_origin_check_refuses_other_sites(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - a page of another site is refused");
+
+    assert_origin_refused("http://evil.example", "10.42.0.157");
+    assert_origin_refused("http://10.42.0.1", "10.42.0.157");
+    assert_origin_refused("http://10.42.0.157.evil.example", "10.42.0.157");
+    assert_origin_refused("http://evil.example", "evil.example.wb-mge-1db547");
+    assert_origin_refused("http://[fe80::2]", "[fe80::1]");
+}
+
+void test_origin_check_refuses_what_is_not_an_origin(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - null and malformed values are refused");
+
+    assert_origin_refused("null", "10.42.0.157");
+    assert_origin_refused("10.42.0.157", "10.42.0.157");
+    assert_origin_refused("http://", "10.42.0.157");
+    assert_origin_refused("http://user@10.42.0.157", "10.42.0.157");
+    assert_origin_refused("http://10.42.0.157/path", "10.42.0.157");
+    assert_origin_refused("http://10.42.0.157:port", "10.42.0.157");
+    assert_origin_refused("http://[fe80::1", "[fe80::1]");
+}
+
+void test_origin_check_refuses_an_origin_without_host(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - every browser sends Host with Origin");
+
+    assert_origin_refused("http://10.42.0.157", NULL);
+    assert_origin_refused("http://10.42.0.157", "");
+}
+
+void test_origin_check_refuses_overlong_values(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - overlong values are refused as they are");
+
+    char name[HOST_CHECK_MAX_ORIGIN_LEN + 2];
+    memset(name, 'a', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    char origin[sizeof(name) + 8];
+    snprintf(origin, sizeof(origin), "http://%s", name);
+    TEST_ASSERT_FALSE(host_check_origin_is_allowed(origin, name));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -237,6 +326,13 @@ int main(void)
     RUN_TEST(test_host_check_name_for_reply_drops_the_port_and_dot);
     RUN_TEST(test_host_check_name_for_reply_shows_only_printable_ascii);
     RUN_TEST(test_host_check_name_for_reply_is_cut);
+    RUN_TEST(test_origin_check_lets_through_a_request_without_origin);
+    RUN_TEST(test_origin_check_lets_through_the_device_own_pages);
+    RUN_TEST(test_origin_check_ignores_the_scheme_and_the_ports);
+    RUN_TEST(test_origin_check_refuses_other_sites);
+    RUN_TEST(test_origin_check_refuses_what_is_not_an_origin);
+    RUN_TEST(test_origin_check_refuses_an_origin_without_host);
+    RUN_TEST(test_origin_check_refuses_overlong_values);
 
     return UNITY_END();
 }

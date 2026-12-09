@@ -919,6 +919,96 @@ void test_http_server_passes_websocket_frames(void)
     TEST_ASSERT_EQUAL_PTR(&fake_ws_user_ctx_marker, fake_ws_handler_user_ctx);
 }
 
+#define DEVICE_ADDRESS                      "10.42.0.157"
+#define FOREIGN_ORIGIN                      "http://" FOREIGN_HOST
+
+void test_http_server_refuses_a_change_from_another_site(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - a POST from another site's page gets 403");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_set_request_header("Host", DEVICE_ADDRESS);
+    mock_set_request_header("Origin", FOREIGN_ORIGIN);
+
+    mock_simulate_http_request(HTTP_POST, "/settings");
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_settings_post_handler_called, "The handler must not run");
+    TEST_ASSERT_EQUAL_STRING("403 Forbidden", mock_last_status);
+    TEST_ASSERT_EQUAL_STRING("text/plain; charset=utf-8", mock_last_content_type);
+    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "другого сайта"));
+    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "another site"));
+    TEST_ASSERT_NULL_MESSAGE(strstr(mock_last_send_body, FOREIGN_HOST), "The reply need not repeat the site");
+}
+
+void test_http_server_refuses_a_change_from_a_page_without_a_site(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - Origin: null is refused");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_set_request_header("Host", DEVICE_ADDRESS);
+    mock_set_request_header("Origin", "null");
+
+    mock_simulate_http_request(HTTP_POST, "/cmd");
+
+    TEST_ASSERT_EQUAL_INT(0, mock_cmd_post_handler_called);
+    TEST_ASSERT_EQUAL_STRING("403 Forbidden", mock_last_status);
+}
+
+void test_http_server_takes_changes_from_its_own_pages_and_from_scripts(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - its own pages and clients without Origin pass");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_set_request_header("Host", DEVICE_ADDRESS);
+
+    mock_set_request_header("Origin", "http://" DEVICE_ADDRESS);
+    mock_simulate_http_request(HTTP_POST, "/settings");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_settings_post_handler_called, "Its own page must be served");
+
+    mock_handlers_reset();
+    mock_set_request_header("Origin", NULL);
+    mock_simulate_http_request(HTTP_POST, "/settings");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_settings_post_handler_called, "A script sends no Origin");
+}
+
+// Without CORS headers the browser does not show another site the answer to a read.
+void test_http_server_lets_another_site_send_reads(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - GET is not checked");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_set_request_header("Host", DEVICE_ADDRESS);
+    mock_set_request_header("Origin", FOREIGN_ORIGIN);
+
+    mock_simulate_http_request(HTTP_GET, "/info");
+
+    TEST_ASSERT_EQUAL_INT(1, mock_info_get_handler_called);
+}
+
+void test_http_server_closes_a_websocket_upgrade_from_another_site(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Origin check - a WebSocket from another site's page is closed");
+
+    start_server_with_fake_ws_handler();
+    mock_set_request_header("Host", DEVICE_ADDRESS);
+    mock_set_request_header("Upgrade", "websocket");
+    mock_set_request_header("Origin", FOREIGN_ORIGIN);
+
+    mock_simulate_http_request(HTTP_GET, FAKE_WS_URI);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, fake_ws_handler_calls, "The handler must not run");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_httpd_sess_trigger_close_call_count, "The connection must be closed");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_httpd_resp_send_call_count, "101 has left already: no reply after it");
+
+    mock_set_request_header("Origin", "http://" DEVICE_ADDRESS);
+    mock_simulate_http_request(HTTP_GET, FAKE_WS_URI);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, fake_ws_handler_calls, "Its own page must get the WebSocket");
+}
+
 void test_http_server_registers_the_same_handler_once(void)
 {
     LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - restarts do not use up the handler table");
@@ -963,6 +1053,11 @@ int main(void)
     RUN_TEST(test_http_server_passes_the_user_ctx_of_the_handler);
     RUN_TEST(test_http_server_closes_a_websocket_upgrade_with_a_foreign_host);
     RUN_TEST(test_http_server_passes_websocket_frames);
+    RUN_TEST(test_http_server_refuses_a_change_from_another_site);
+    RUN_TEST(test_http_server_refuses_a_change_from_a_page_without_a_site);
+    RUN_TEST(test_http_server_takes_changes_from_its_own_pages_and_from_scripts);
+    RUN_TEST(test_http_server_lets_another_site_send_reads);
+    RUN_TEST(test_http_server_closes_a_websocket_upgrade_from_another_site);
     RUN_TEST(test_http_server_registers_the_same_handler_once);
 
     return UNITY_END();

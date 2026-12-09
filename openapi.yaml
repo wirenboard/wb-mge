@@ -9,6 +9,12 @@ info:
     ignored. Any other Host gets the MisdirectedRequest response before the endpoint runs, and a
     WebSocket upgrade with such a Host is closed right after the handshake. A request without
     Host is served.
+
+    A request that changes something (any method but GET, HEAD and OPTIONS) and a WebSocket
+    upgrade are taken from a browser only from the device's own pages: when the Origin header
+    names another host than Host does, or is "null", the request gets the ForeignOrigin response
+    and the WebSocket is closed right after the handshake. The scheme and the ports are not
+    compared. A request without Origin, as from a script, is served.
 servers:
   - url: http://localhost
 security:
@@ -1494,6 +1500,15 @@ components:
         in Russian and in English, names the refused host (without the port, cut to 64 characters,
         bytes outside printable ASCII replaced by "?") and tells the user to open the device by
         its IP address and add the name to the allowed names.
+      content:
+        text/plain:
+          schema:
+            type: string
+    ForeignOrigin:
+      description: >-
+        403 Forbidden - a request that changes something came from a page of another site: its
+        Origin names another host than Host does. The plain-text body, in Russian and in English,
+        tells the user to open the web interface of the device by its address or name.
       content:
         text/plain:
           schema:

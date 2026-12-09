@@ -89,7 +89,19 @@ static char s_etag_css[ETAG_BUF_SIZE]  = {0};
     "Open the web interface by the device's IP address and add this name\n" \
     "to \"Allowed names\" on the System page.\n"
 
-// A handler registered through http_server_register_uri_handler(); the Host check runs first.
+#define HTTP_SERVER_FORBIDDEN_STATUS        "403 Forbidden"
+
+// What a person sees after a page of another site sent the device a request that changes something.
+#define HTTP_SERVER_FOREIGN_ORIGIN_BODY \
+    "403 Forbidden\n" \
+    "\n" \
+    "Прибор не принимает изменения со страниц другого сайта.\n" \
+    "Откройте веб-интерфейс прибора по его адресу или имени.\n" \
+    "\n" \
+    "This device does not accept changes from pages of another site.\n" \
+    "Open the web interface of the device by its address or name.\n"
+
+// A handler registered through http_server_register_uri_handler(); the Host and Origin checks run first.
 typedef struct {
     esp_err_t (*handler)(httpd_req_t *req);
     void *user_ctx;
@@ -145,6 +157,49 @@ static bool __attribute__((noinline)) http_server_refuse_foreign_host(httpd_req_
     return true;
 }
 
+// Answers a request that changes something and comes from a page of another site, and returns
+// true; returns false when the request may go on to its handler. The browser does not let another
+// site read the answers to the rest, so only those requests and WebSocket upgrades are checked.
+// Kept out of line for the same reason as the Host check.
+static bool __attribute__((noinline)) http_server_refuse_foreign_origin(httpd_req_t *req, bool is_websocket)
+{
+    bool is_upgrade = (is_websocket && (httpd_req_get_hdr_value_len(req, "Upgrade") > 0));
+    bool is_read = ((req->method == HTTP_GET) || (req->method == HTTP_HEAD) || (req->method == HTTP_OPTIONS));
+    if (is_read && (!is_upgrade)) {
+        return false;
+    }
+
+    size_t origin_len = httpd_req_get_hdr_value_len(req, "Origin");
+    if (origin_len == 0) {
+        return false;
+    }
+
+    // A longer value is refused as it is: it is not read at all.
+    if (origin_len <= HOST_CHECK_MAX_ORIGIN_LEN) {
+        char origin[HOST_CHECK_MAX_ORIGIN_LEN + 1] = {0};
+        char host[HOST_CHECK_MAX_HOST_LEN + 1] = {0};
+        httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin));
+        if (httpd_req_get_hdr_value_len(req, "Host") <= HOST_CHECK_MAX_HOST_LEN) {
+            httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host));
+        }
+        if (host_check_origin_is_allowed(origin, host)) {
+            return false;
+        }
+    }
+
+    ESP_LOGW(TAG, "Refused %s from a page of another site", req->uri);
+
+    if (is_upgrade) {
+        httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+        return true;
+    }
+
+    httpd_resp_set_status(req, HTTP_SERVER_FORBIDDEN_STATUS);
+    httpd_resp_set_type(req, HTTP_SERVER_MISDIRECTED_TYPE);
+    httpd_resp_send(req, HTTP_SERVER_FOREIGN_ORIGIN_BODY, strlen(HTTP_SERVER_FOREIGN_ORIGIN_BODY));
+    return true;
+}
+
 static esp_err_t http_server_checked_handler(httpd_req_t *req)
 {
     const http_server_checked_handler_t *checked = (const http_server_checked_handler_t *)req->user_ctx;
@@ -152,7 +207,9 @@ static esp_err_t http_server_checked_handler(httpd_req_t *req)
 
     // Frames of an open WebSocket carry no headers: their connection passed the check at the handshake.
     bool is_frame = (checked->is_websocket && (req->method != HTTP_GET));
-    if ((!is_frame) && http_server_refuse_foreign_host(req, checked->is_websocket)) {
+    if ((!is_frame) && (http_server_refuse_foreign_host(req, checked->is_websocket) ||
+                        http_server_refuse_foreign_origin(req, checked->is_websocket)))
+    {
         return ESP_OK;
     }
     return checked->handler(req);

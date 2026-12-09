@@ -608,6 +608,13 @@ Opened by any other name — a name from the company DNS, a dynamic DNS name of 
 the device answers `421 Misdirected Request` with a short explanation in Russian and English. Open
 it by its IP address and add that name to **Allowed names**.
 
+A request that changes something — any method but `GET`, `HEAD` and `OPTIONS` — and the sniffer
+WebSocket are taken from a browser only from the device's own pages. A page of another site that
+sends one gets `403 Forbidden` (the WebSocket is closed), because the browser names that site in
+the `Origin` header and it is not the host the request is addressed to. The scheme and the ports are
+not compared, so a proxy in front of the device may serve it over HTTPS. Scripts and other clients
+send no `Origin` and are served as before. The frontend dev server drops `Origin` in its proxy.
+
 ## Logging In to the Web Interface
 
 The factory login and password are `admin`/`admin`. After a login with the factory password the
