@@ -60,9 +60,14 @@ const staPassRequired = computed(() =>
 
 // Nor the access point key: the stored one is kept unless there is none yet.
 const apPassRequired = computed(() => !wifiSettings.value.ap_pass_set);
-const apPassIsFactory = computed(() =>
-  wifiSettings.value.ap_pass_source === 'efuse' || wifiSettings.value.ap_pass_source === 'mac'
-);
+// Early devices without a password in eFuse use one derived from the MAC, which is easy to work out.
+const apPassHint = computed(() => {
+  switch (wifiSettings.value.ap_pass_source) {
+    case 'efuse': return 'ap_pass_factory_hint';
+    case 'mac': return 'ap_pass_mac_hint';
+    default: return null;
+  }
+});
 
 const updateWifiSettings = async () => {
   const val: Partial<Settings['wifi']> = {
@@ -223,7 +228,7 @@ const addNetwork = () => {
                       name="ap_pass"
                       @input="(ev: Event) => onCustomValidation(ev, t('wrong_pass_pattern'))"
                     />
-                    <div v-if="apPassIsFactory && !wifiSettings.ap_pass" class="hint">{{ t('ap_pass_factory_hint') }}</div>
+                    <div v-if="apPassHint && !wifiSettings.ap_pass" class="hint">{{ t(apPassHint) }}</div>
                   </div>
                 </template>
 
@@ -380,6 +385,7 @@ const addNetwork = () => {
 <i18n>
 {
   "en": {
+    "ap_pass_mac_hint": "The factory password derived from the MAC address is easy to work out. Set a password of your own",
     "ap_pass_factory_hint": "The factory password printed on the device label",
     "title": "Network",
     "crumbs": "Ethernet & Wi-Fi configuration",
@@ -402,6 +408,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Enter a string of 8–63 characters: Latin letters, numbers, spaces, and special characters"
   },
   "ru": {
+    "ap_pass_mac_hint": "Заводской пароль вычислен из MAC-адреса, его легко подобрать. Задайте свой пароль",
     "ap_pass_factory_hint": "Заводской пароль, напечатан на наклейке прибора",
     "title": "Сеть",
     "crumbs": "Настройка Ethernet и Wi-Fi",
@@ -424,6 +431,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Введите строку из 8–63 символов: латиница, цифры, пробелы и спецсимволы"
   },
   "kk": {
+    "ap_pass_mac_hint": "MAC мекенжайынан есептелген зауыттық құпиясөзді табу оңай. Өз құпиясөзіңізді орнатыңыз",
     "ap_pass_factory_hint": "Құрылғы жапсырмасында басылған зауыттық құпиясөз",
     "title": "Желі",
     "crumbs": "Ethernet және Wi-Fi конфигурациясы",
@@ -446,6 +454,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "8–63 таңба енгізіңіз: латын әріптері, сандар, бос орындар және арнайы таңбалар"
   },
   "it": {
+    "ap_pass_mac_hint": "La password di fabbrica ricavata dall'indirizzo MAC è facile da indovinare. Imposta una password tua",
     "ap_pass_factory_hint": "La password di fabbrica stampata sull'etichetta del dispositivo",
     "title": "Rete",
     "crumbs": "Configurazione Ethernet e Wi-Fi",
@@ -468,6 +477,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Inserisci una stringa di 8–63 caratteri: lettere latine, numeri, spazi e caratteri speciali"
   },
   "de": {
+    "ap_pass_mac_hint": "Das aus der MAC-Adresse abgeleitete Werkspasswort ist leicht zu erraten. Legen Sie ein eigenes Passwort fest",
     "ap_pass_factory_hint": "Das Werkspasswort vom Etikett des Geräts",
     "title": "Netzwerk",
     "crumbs": "Ethernet- und Wi-Fi-Konfiguration",

@@ -1026,24 +1026,60 @@ void test_ap_pass_source_is_mac_without_a_password_in_efuse(void)
     TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, ap_pass_source_after_first_start("testpas"));
 }
 
-// A device that first started before its eFuse got the password keeps the MAC-derived one: this is
-// what the production test has to catch.
-void test_ap_pass_source_stays_mac_when_efuse_is_programmed_later(void)
+static void restart_settings(void)
+{
+    setting_items_reset();
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_init_with_storage(&test_storage));
+}
+
+// A device that first started before its eFuse got the password stored the MAC-derived one. The next
+// start replaces it with the eFuse one.
+void test_mac_ap_pass_gives_way_to_efuse_one_programmed_later(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: eFuse programmed after the first start");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password: eFuse programmed after the first start");
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, ap_pass_source_after_first_start(NULL));
 
     mock_esp_efuse_set_wifi_password("testpass1234");
-    setting_items_reset();
-    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_set_defaults(true));
-    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, setting_items_ap_pass_source());
+    restart_settings();
 
-    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_set_defaults(false));
-    TEST_ASSERT_EQUAL_STRING_MESSAGE(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source(),
-                                     "a factory reset brings the eFuse password in");
+    char buffer[SETTING_ITEM_MAX_STR_LEN] = {0};
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_AP_PASS, buffer));
+    TEST_ASSERT_EQUAL_STRING("testpass1234", buffer);
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source());
+}
+
+void test_user_ap_pass_stays_when_efuse_is_programmed_later(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password: the user's one is not replaced");
+    LOG_MESSAGE();
+
+    ap_pass_source_after_first_start(NULL);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, "my-own-pass"));
+
+    mock_esp_efuse_set_wifi_password("testpass1234");
+    restart_settings();
+
+    char buffer[SETTING_ITEM_MAX_STR_LEN] = {0};
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_AP_PASS, buffer));
+    TEST_ASSERT_EQUAL_STRING("my-own-pass", buffer);
+}
+
+void test_mac_ap_pass_stays_without_a_password_in_efuse(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password: nothing to replace it with");
+    LOG_MESSAGE();
+
+    ap_pass_source_after_first_start(NULL);
+    restart_settings();
+
+    char buffer[SETTING_ITEM_MAX_STR_LEN] = {0};
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_AP_PASS, buffer));
+    TEST_ASSERT_EQUAL_STRING(ap_pass_default, buffer);
 }
 
 void test_ap_pass_source_is_user_for_any_other_password(void)
@@ -1449,7 +1485,9 @@ int main(void)
 
     RUN_TEST(test_ap_pass_source_is_efuse_for_the_password_from_efuse);
     RUN_TEST(test_ap_pass_source_is_mac_without_a_password_in_efuse);
-    RUN_TEST(test_ap_pass_source_stays_mac_when_efuse_is_programmed_later);
+    RUN_TEST(test_mac_ap_pass_gives_way_to_efuse_one_programmed_later);
+    RUN_TEST(test_user_ap_pass_stays_when_efuse_is_programmed_later);
+    RUN_TEST(test_mac_ap_pass_stays_without_a_password_in_efuse);
     RUN_TEST(test_ap_pass_source_is_user_for_any_other_password);
     RUN_TEST(test_ap_pass_source_follows_the_default_on_a_storage_read_error);
 

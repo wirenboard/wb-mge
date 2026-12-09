@@ -132,6 +132,28 @@ static const char *get_dynamic_ap_pass_default(void)
     return mac_ap_pass;
 }
 
+// A device started for the first time before its eFuse got the factory password keeps the one derived
+// from the MAC, which anyone near the device can work out from what it broadcasts. Once eFuse has the
+// factory password, it takes that one's place; a password the user set stays.
+static void replace_mac_ap_pass_with_efuse_one(void)
+{
+    read_factory_ap_passes();
+    if (efuse_ap_pass[0] == '\0') {
+        return;
+    }
+    char stored[SETTING_ITEM_MAX_STR_LEN] = {0};
+    if ((storage_iface->read_str(KEY_AP_PASS, stored) != ESP_OK) ||
+        (strncmp(stored, mac_ap_pass, sizeof(stored)) != 0))
+    {
+        return;
+    }
+    if (storage_iface->write_str(KEY_AP_PASS, efuse_ap_pass) == ESP_OK) {
+        ESP_LOGW(TAG, "The access point password derived from the MAC is replaced by the factory one from eFuse");
+    } else {
+        ESP_LOGE(TAG, "Failed to replace the access point password derived from the MAC");
+    }
+}
+
 // The stored password is compared with the factory ones instead of keeping a record of where it came
 // from: it is right for the devices already in use as well. A password the user set equal to one of
 // them is reported as that one, which it is.
@@ -447,11 +469,8 @@ esp_err_t setting_items_migrate_port_mode(void)
     return ESP_OK;
 }
 
-esp_err_t setting_items_init(void)
+static esp_err_t init_settings(void)
 {
-    ESP_LOGI(TAG, "Initializing settings with string storage");
-    storage_iface = &nvs_storage_iface;
-
     // Migrate the legacy single-axis bridge_mode into port_mode BEFORE defaults run,
     // otherwise set_defaults would force a previously-off port to "tcp_bridge".
     esp_err_t migrate_ret = setting_items_migrate_port_mode();
@@ -459,21 +478,25 @@ esp_err_t setting_items_init(void)
         ESP_LOGW(TAG, "port_mode migration reported an error: %s", esp_err_to_name(migrate_ret));
     }
 
-    return setting_items_set_defaults(true);
+    esp_err_t ret = setting_items_set_defaults(true);
+    if (ret == ESP_OK) {
+        replace_mac_ap_pass_with_efuse_one();
+    }
+    return ret;
+}
+
+esp_err_t setting_items_init(void)
+{
+    ESP_LOGI(TAG, "Initializing settings with string storage");
+    storage_iface = &nvs_storage_iface;
+    return init_settings();
 }
 
 esp_err_t setting_items_init_with_storage(const setting_storage_iface_t *test_storage_iface)
 {
     ESP_LOGI(TAG, "Initializing settings with custom storage for testing");
     storage_iface = test_storage_iface;
-
-    // Run the same legacy port_mode migration so unit tests exercise it.
-    esp_err_t migrate_ret = setting_items_migrate_port_mode();
-    if (migrate_ret != ESP_OK) {
-        ESP_LOGW(TAG, "port_mode migration reported an error: %s", esp_err_to_name(migrate_ret));
-    }
-
-    return setting_items_set_defaults(true);
+    return init_settings();
 }
 
 esp_err_t setting_items_save(const char *key, const char *value)

@@ -10,7 +10,9 @@
     * change:   GET /settings no longer returns the web interface password and the Wi-Fi passwords, only wifi.ap_pass_set and wifi.sta_pass_set saying whether the latter are set and wifi.ap_pass_source saying where the access point password comes from — efuse, mac or user; a POST /settings without a password keeps the stored one, the web interface leaves the password fields empty unless the password is to be changed, and a settings file downloaded from it carries no passwords
     * change:   a change of the login or the password needs the current password — current_pass in POST /settings, a new field on the System page — unless the factory password is still set; a wrong one counts as a failed login
     * change:   JSON answers carry Cache-Control: no-store
-    * improve:  QEMU e2e tests for the JSON nesting and login size limits, the Host check, the login protection, the sessions and the passwords in the settings; host unit tests for the login size limit, the Host check, the allowed_hosts validator, the login limiter, the password rules, the sessions, the passwords in the settings and the Cache-Control header
+    * change:   at its start a device whose eFuse got the factory access point password after its first start replaces the password derived from the MAC with it and warns in the log; a password set by the user stays
+    * change:   the Network page warns when the access point uses the password derived from the MAC, on early devices without a password in eFuse
+    * improve:  QEMU e2e tests for the JSON nesting and login size limits, the Host check, the login protection, the sessions and the passwords in the settings; host unit tests for the login size limit, the Host check, the allowed_hosts validator, the login limiter, the password rules, the sessions, the passwords in the settings, the access point password source and the Cache-Control header
 
 2026-11-13 Andrey Spiryakin <andrey.spiryakin@wirenboard.com>
     * version:  1.3.3

@@ -5,7 +5,8 @@
  *            request, so the stored key is kept.
  * NW-I-015 — a typed key is sent.
  * NW-I-016 — no key stored (the access point was open) makes the field required.
- * NW-I-017 — the factory key is pointed to on the device label, a key of the user's is not.
+ * NW-I-017 — the eFuse key is pointed to on the device label, the one derived from the MAC is warned
+ *            about, a key of the user's gets neither.
  * NW-I-018 — an open access point sends an empty key.
  */
 
@@ -114,6 +115,7 @@ const saveWifi = async (wrapper: Awaited<ReturnType<typeof mountNetwork>>) => {
 };
 
 const FACTORY_HINT = 'The factory password printed on the device label';
+const MAC_HINT = 'The factory password derived from the MAC address is easy to work out';
 
 describe('Network.vue — the access point key', () => {
   beforeEach(() => {
@@ -153,18 +155,19 @@ describe('Network.vue — the access point key', () => {
     wrapper.unmount();
   });
 
-  it('NW-I-017: the factory key is pointed to on the label', async () => {
-    for (const source of ['efuse', 'mac']) {
+  it('NW-I-017: the eFuse key is pointed to on the label, the MAC one is warned about', async () => {
+    for (const [source, hint] of [['efuse', FACTORY_HINT], ['mac', MAC_HINT]]) {
       const wrapper = await mountNetwork(makeWifi({ ap_pass_source: source }));
-      expect(wrapper.text()).toContain(FACTORY_HINT);
+      expect(wrapper.text()).toContain(hint);
 
       await wrapper.find('#ap_pass').setValue('new-ap-key');
-      expect(wrapper.text()).not.toContain(FACTORY_HINT);
+      expect(wrapper.text()).not.toContain(hint);
       wrapper.unmount();
     }
 
     const own = await mountNetwork(makeWifi({ ap_pass_source: 'user' }));
     expect(own.text()).not.toContain(FACTORY_HINT);
+    expect(own.text()).not.toContain(MAC_HINT);
     own.unmount();
   });
 

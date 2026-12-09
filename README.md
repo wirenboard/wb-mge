@@ -644,6 +644,25 @@ once. A session ends a day after the login, on logout, when the login or the pas
 session). Sessions survive a reboot command and a firmware update, not a power loss. Dropping
 sessions also closes the sniffer WebSocket.
 
+## Wi-Fi Access Point Password
+
+The factory access point password is 12 characters written into eFuse at production and printed on
+the device label; `GET /settings` reports it as `"ap_pass_source": "efuse"`.
+
+Early devices left the factory with no password in eFuse and use a 10-digit one derived from the MAC
+address instead (`"ap_pass_source": "mac"`). Anyone within Wi-Fi range can work it out from the
+network name, so the Network page warns about it. On such a device set a password of your own on the
+Network page, or turn the access point off.
+
+The factory password can be written into eFuse afterwards only by the production test stand: it
+writes a random password into the empty eFuse block, protects the block from writing and prints a
+new label. eFuse cannot be rewritten, so the stand checks that the block is empty and does it once.
+Do not write the block by hand: a mistake there cannot be undone.
+
+At its start the firmware replaces a password derived from the MAC with the one in eFuse and writes a
+warning to the log; a password set by the user stays. This concerns the devices whose eFuse got the
+password after their first start: their access point now takes the password from the new label.
+
 ## Permanently Disabling Wi-Fi
 
 WB-MGE supports a one-way permanent Wi-Fi disable mode. When activated, the Wi-Fi hardware driver
