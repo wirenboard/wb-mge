@@ -5,8 +5,8 @@
  *            request, so the stored key is kept.
  * NW-I-015 — a typed key is sent.
  * NW-I-016 — no key stored (the access point was open) makes the field required.
- * NW-I-017 — the eFuse key is pointed to on the device label, the one derived from the MAC is warned
- *            about, a key of the user's gets neither.
+ * NW-I-017 — the key derived from the MAC is warned about until another one is typed; the eFuse key
+ *            and a key of the user's are not.
  * NW-I-018 — an open access point sends an empty key.
  */
 
@@ -114,7 +114,6 @@ const saveWifi = async (wrapper: Awaited<ReturnType<typeof mountNetwork>>) => {
   return updateSettingsMock.mock.calls.at(-1)![0].wifi;
 };
 
-const FACTORY_HINT = 'The factory password printed on the device label';
 const MAC_HINT = 'The factory password derived from the MAC address is easy to work out';
 
 describe('Network.vue — the access point key', () => {
@@ -155,20 +154,19 @@ describe('Network.vue — the access point key', () => {
     wrapper.unmount();
   });
 
-  it('NW-I-017: the eFuse key is pointed to on the label, the MAC one is warned about', async () => {
-    for (const [source, hint] of [['efuse', FACTORY_HINT], ['mac', MAC_HINT]]) {
-      const wrapper = await mountNetwork(makeWifi({ ap_pass_source: source }));
-      expect(wrapper.text()).toContain(hint);
+  it('NW-I-017: the key derived from the MAC is warned about', async () => {
+    const wrapper = await mountNetwork(makeWifi({ ap_pass_source: 'mac' }));
+    expect(wrapper.text()).toContain(MAC_HINT);
 
-      await wrapper.find('#ap_pass').setValue('new-ap-key');
-      expect(wrapper.text()).not.toContain(hint);
-      wrapper.unmount();
+    await wrapper.find('#ap_pass').setValue('new-ap-key');
+    expect(wrapper.text()).not.toContain(MAC_HINT);
+    wrapper.unmount();
+
+    for (const source of ['efuse', 'user']) {
+      const other = await mountNetwork(makeWifi({ ap_pass_source: source }));
+      expect(other.text()).not.toContain(MAC_HINT);
+      other.unmount();
     }
-
-    const own = await mountNetwork(makeWifi({ ap_pass_source: 'user' }));
-    expect(own.text()).not.toContain(FACTORY_HINT);
-    expect(own.text()).not.toContain(MAC_HINT);
-    own.unmount();
   });
 
   it('NW-I-018: an open access point sends an empty key', async () => {
