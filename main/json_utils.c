@@ -53,7 +53,8 @@ cJSON *json_utils_receive_json(httpd_req_t *req)
 
     cJSON *req_json = cJSON_Parse(buf);
     if (req_json == NULL) {
-        ESP_LOGE(TAG, "Failed to parse JSON: %.100s", buf);  // Show first 100 chars for debugging
+        // The body may carry a password (POST /auth, POST /settings), so only its size is logged.
+        ESP_LOGE(TAG, "Failed to parse JSON of %d bytes", total_received);
         free(buf);
         return NULL;
     }

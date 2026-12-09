@@ -12,7 +12,8 @@
     * change:   JSON answers carry Cache-Control: no-store
     * change:   at its start a device whose eFuse got the factory access point password after its first start replaces the password derived from the MAC with it and warns in the log; a password set by the user stays
     * change:   the Network page warns when the access point uses the password derived from the MAC, on early devices without a password in eFuse
-    * improve:  QEMU e2e tests for the JSON nesting and login size limits, the Host check, the login protection, the sessions and the passwords in the settings; host unit tests for the login size limit, the Host check, the allowed_hosts validator, the login limiter, the password rules, the sessions, the passwords in the settings, the access point password source and the Cache-Control header
+    * change:   passwords no longer reach the UART log: the defaults written at the first start and at a factory reset, a rejected value and a stored one read on a storage error are logged hidden, and a request body that fails to parse is logged by its size only
+    * improve:  QEMU e2e tests for the JSON nesting and login size limits, the Host check, the login protection, the sessions and the passwords in the settings; host unit tests for the login size limit, the Host check, the allowed_hosts validator, the login limiter, the password rules, the sessions, the passwords in the settings, the access point password source, the Cache-Control header and the passwords kept out of the log
 
 2026-11-13 Andrey Spiryakin <andrey.spiryakin@wirenboard.com>
     * version:  1.3.3

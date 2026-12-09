@@ -15,6 +15,8 @@ static int mock_hdr_count = 0;
 static char mock_type[MOCK_HDR_TEXT_LEN];
 static char mock_status[MOCK_HDR_TEXT_LEN];
 static char mock_body[MOCK_BODY_LEN];
+static const char *mock_request_body = NULL;
+static size_t mock_request_offset = 0;
 
 void mock_esp_http_server_reset(void)
 {
@@ -23,6 +25,8 @@ void mock_esp_http_server_reset(void)
     mock_type[0] = '\0';
     mock_status[0] = '\0';
     mock_body[0] = '\0';
+    mock_request_body = NULL;
+    mock_request_offset = 0;
 }
 
 /* Value of the response header set under this name, NULL when none was. */
@@ -51,12 +55,24 @@ const char *mock_esp_http_server_body(void)
     return mock_body;
 }
 
+/* Body the next httpd_req_recv() calls hand out; NULL makes them fail. */
+void mock_esp_http_server_set_request_body(const char *body)
+{
+    mock_request_body = body;
+    mock_request_offset = 0;
+}
+
 int httpd_req_recv(httpd_req_t *req, char *buf, size_t buf_len)
 {
     (void)req;
-    (void)buf;
-    (void)buf_len;
-    return -1;
+    if (mock_request_body == NULL) {
+        return -1;
+    }
+    size_t left = strlen(mock_request_body) - mock_request_offset;
+    size_t len = (left < buf_len) ? left : buf_len;
+    memcpy(buf, mock_request_body + mock_request_offset, len);
+    mock_request_offset += len;
+    return (int)len;
 }
 
 esp_err_t httpd_resp_set_type(httpd_req_t *req, const char *type)

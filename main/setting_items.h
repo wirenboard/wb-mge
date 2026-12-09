@@ -181,6 +181,9 @@ const char *setting_items_type_to_string(setting_item_type_t type);
 // setting_items_init(). The production test checks with it that a device uses the password from eFuse.
 const char *setting_items_ap_pass_source(void);
 
+// The value to write to the log for this setting: "[HIDDEN]" for a password, the value itself otherwise.
+const char *setting_items_value_for_log(const char *key, const char *value);
+
 // Validate a setting value without writing to NVS.
 // Returns ESP_OK if valid (or no validator), ESP_ERR_INVALID_ARG if validation fails,
 // ESP_ERR_NOT_FOUND if the key is unknown.

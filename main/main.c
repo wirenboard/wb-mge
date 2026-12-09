@@ -89,14 +89,8 @@ static inline void print_setting_items(void)
     for (size_t i = 0; i < count; i++) {
         const char *key = setting_items_get_key_at(i);
         if (key) {
-            // Skip printing any setting that contains 'pass' for security
-            if ((key != NULL) && (strstr(key, "pass") != NULL)) {
-                ESP_LOGI(TAG, "%s: [HIDDEN]", key);
-                continue;
-            }
-
             if (setting_items_read(key, value) == ESP_OK) {
-                ESP_LOGI(TAG, "%s: %s", key, value);
+                ESP_LOGI(TAG, "%s: %s", key, setting_items_value_for_log(key, value));
             } else {
                 ESP_LOGW(TAG, "%s: [not found]", key);
             }

@@ -1116,6 +1116,20 @@ void test_ap_pass_source_follows_the_default_on_a_storage_read_error(void)
     TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source());
 }
 
+// The log goes to the UART, which a person with the device in hand can read.
+void test_passwords_are_hidden_in_the_log(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Log: password values are hidden");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_STRING("[HIDDEN]", setting_items_value_for_log(KEY_PASS, "admin"));
+    TEST_ASSERT_EQUAL_STRING("[HIDDEN]", setting_items_value_for_log(KEY_AP_PASS, "testpass1234"));
+    TEST_ASSERT_EQUAL_STRING("[HIDDEN]", setting_items_value_for_log(KEY_STA_PASS, "customer-key"));
+    TEST_ASSERT_EQUAL_STRING("admin", setting_items_value_for_log(KEY_LOGIN, "admin"));
+    TEST_ASSERT_EQUAL_STRING("WB-MGE-030405", setting_items_value_for_log(KEY_AP_SSID, "WB-MGE-030405"));
+}
+
 // Test setting_items_validate function
 void test_setting_items_validate(void)
 {
@@ -1491,6 +1505,7 @@ int main(void)
     RUN_TEST(test_ap_pass_source_is_user_for_any_other_password);
     RUN_TEST(test_ap_pass_source_follows_the_default_on_a_storage_read_error);
 
+    RUN_TEST(test_passwords_are_hidden_in_the_log);
     RUN_TEST(test_setting_items_validate);
     RUN_TEST(test_setting_items_set_defaults_force);
 

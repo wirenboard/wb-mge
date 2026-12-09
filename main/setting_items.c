@@ -321,7 +321,7 @@ esp_err_t setting_items_set_defaults(bool only_uninitialized)
 
             esp_err_t ret = storage_iface->write_str(item->key, default_value);
             if (ret == ESP_OK) {
-                ESP_LOGI(TAG, "Set default %s = %s", item->key, default_value);
+                ESP_LOGI(TAG, "Set default %s = %s", item->key, setting_items_value_for_log(item->key, default_value));
             } else {
                 ESP_LOGE(TAG, "Failed to set default for %s: %s", item->key, esp_err_to_name(ret));
                 return ret;
@@ -514,12 +514,18 @@ esp_err_t setting_items_save(const char *key, const char *value)
 
     esp_err_t result = storage_iface->write_str(key, value);
     if (result == ESP_OK) {
-        ESP_LOGD(TAG, "Saved setting %s = %s", key, value);
+        ESP_LOGD(TAG, "Saved setting %s = %s", key, setting_items_value_for_log(key, value));
     } else {
         ESP_LOGE(TAG, "Failed to save setting %s: %s", key, esp_err_to_name(result));
     }
 
     return result;
+}
+
+// The log goes to the UART, which anybody with the device in hand can read.
+const char *setting_items_value_for_log(const char *key, const char *value)
+{
+    return ((key != NULL) && (strstr(key, "pass") != NULL)) ? "[HIDDEN]" : value;
 }
 
 esp_err_t setting_items_validate(const char *key, const char *value)
@@ -535,7 +541,7 @@ esp_err_t setting_items_validate(const char *key, const char *value)
     }
 
     if (item->validator && !item->validator(value)) {
-        ESP_LOGE(TAG, "Invalid value '%s' for setting '%s'", value, key);
+        ESP_LOGE(TAG, "Invalid value '%s' for setting '%s'", setting_items_value_for_log(key, value), key);
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -561,11 +567,11 @@ esp_err_t setting_items_read(const char *key, char *value)
 
         strncpy(value, default_value, SETTING_ITEM_MAX_STR_LEN - 1);
         value[SETTING_ITEM_MAX_STR_LEN - 1] = '\0';
-        ESP_LOGW(TAG, "Reading error. Using default value for %s: %s", key, value);
+        ESP_LOGW(TAG, "Reading error. Using default value for %s: %s", key, setting_items_value_for_log(key, value));
         return ESP_OK;
     }
 
-    ESP_LOGD(TAG, "Read setting %s = %s", key, value);
+    ESP_LOGD(TAG, "Read setting %s = %s", key, setting_items_value_for_log(key, value));
     return ESP_OK;
 }
 
