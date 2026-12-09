@@ -364,6 +364,20 @@ def _button_markers_since(offset, read_timeout=_SERIAL_SCAN_MAX_S):
         time.sleep(0.5)
 
 
+def _get_settings_after_reset(api):
+    """GET /settings, logging in again if the factory reset has ended this client's session.
+
+    The reset ends every session, so from the moment it runs the cookie of this client is
+    refused with 401. The reset has also brought back the factory credentials, which the
+    client logs in with.
+    """
+    resp = api.get_settings()
+    if resp.status_code == 401:
+        api.auth()
+        resp = api.get_settings()
+    return resp
+
+
 def _reread_term(api):
     """Re-read rs485_1.term over HTTP, for the branches that are about to convict.
 
@@ -381,7 +395,7 @@ def _reread_term(api):
     the term_key_written branch newly routes traffic through here that used to end in a skip.
     """
     try:
-        resp = api.get_settings()
+        resp = _get_settings_after_reset(api)
     except requests.exceptions.RequestException as exc:
         _skip_detector_disarmed(
             f"the serial log carried a marker that would have convicted the firmware, but "
@@ -607,7 +621,7 @@ def test_factory_reset_long_press(api):
         deadline = time.monotonic() + _REVERT_POLL_MAX_S
         term_after = None
         while time.monotonic() < deadline:
-            resp = api.get_settings()
+            resp = _get_settings_after_reset(api)
             assert resp.status_code == 200, f"GET /settings returned {resp.status_code}"
             term_after = resp.json()["rs485_1"]["term"]
             if term_after is True:
@@ -810,6 +824,9 @@ def test_factory_reset_long_press(api):
         # red, via the polling loop and the status-code asserts above, none of which catch.
         try:
             restore = api.update_settings(original_settings)
+            if restore.status_code == 401:
+                api.auth()
+                restore = api.update_settings(original_settings)
         except requests.exceptions.RequestException as exc:
             print(f"Failed to restore settings after factory reset: {exc!r}")
         else:
