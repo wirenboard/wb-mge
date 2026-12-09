@@ -111,6 +111,33 @@ typedef struct {
 static http_server_checked_handler_t checked_handlers[MAX_URI_HANDLERS];
 static size_t checked_handlers_count = 0;
 
+// The names the Host check lets through, kept here because the check runs on every request and a
+// read of the settings storage is slow: on a busy device it delayed every handler, the WebSocket
+// ones included, by a noticeable time. Read again whenever the settings have been written since.
+// Only the server task uses it, so it needs no lock.
+typedef struct {
+    bool valid;
+    uint32_t generation;
+    char hostname[SETTING_ITEM_MAX_STR_LEN];
+    char allowed_names[SETTING_ITEM_MAX_STR_LEN];
+} http_server_device_names_t;
+
+static http_server_device_names_t device_names;
+
+static const http_server_device_names_t *http_server_device_names(void)
+{
+    // The generation is taken before the reads: a write landing in between moves it once more, and
+    // the next request reads the names again.
+    uint32_t generation = setting_items_generation();
+    if ((!device_names.valid) || (device_names.generation != generation)) {
+        setting_items_read(KEY_HOSTNAME, device_names.hostname);
+        setting_items_read(KEY_ALLOWED_HOSTS, device_names.allowed_names);
+        device_names.generation = generation;
+        device_names.valid = true;
+    }
+    return &device_names;
+}
+
 // Answers a request whose Host is not a name of the device and returns true; returns false when
 // the request may go on to its handler. Kept out of line so that its buffers are off the stack by
 // the time the handler runs: the httpd stack is sized for the handlers, not for this check.
@@ -126,11 +153,8 @@ static bool __attribute__((noinline)) http_server_refuse_foreign_host(httpd_req_
     httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host));
 
     if (host_len <= HOST_CHECK_MAX_HOST_LEN) {
-        char hostname[SETTING_ITEM_MAX_STR_LEN] = {0};
-        char allowed_names[SETTING_ITEM_MAX_STR_LEN] = {0};
-        setting_items_read(KEY_HOSTNAME, hostname);
-        setting_items_read(KEY_ALLOWED_HOSTS, allowed_names);
-        if (host_check_is_allowed(host, hostname, allowed_names)) {
+        const http_server_device_names_t *names = http_server_device_names();
+        if (host_check_is_allowed(host, names->hostname, names->allowed_names)) {
             return false;
         }
     }

@@ -49,6 +49,33 @@ static char mac_ap_pass[WIFI_PASS_BUFFER_SIZE] = {0};
 static bool factory_ap_passes_read = false;
 static bool hostname_generated = false;
 
+// Moves after every write to the storage: see setting_items_generation().
+static uint32_t settings_generation = 0;
+
+// Every write to the storage goes through these two, so that the generation misses none of them.
+static esp_err_t storage_write(const char *key, const char *value)
+{
+    esp_err_t result = storage_iface->write_str(key, value);
+    if (result == ESP_OK) {
+        (void)__atomic_add_fetch(&settings_generation, 1, __ATOMIC_RELEASE);
+    }
+    return result;
+}
+
+static esp_err_t storage_erase(const char *key)
+{
+    esp_err_t result = storage_iface->erase_key(key);
+    if (result == ESP_OK) {
+        (void)__atomic_add_fetch(&settings_generation, 1, __ATOMIC_RELEASE);
+    }
+    return result;
+}
+
+uint32_t setting_items_generation(void)
+{
+    return __atomic_load_n(&settings_generation, __ATOMIC_ACQUIRE);
+}
+
 // Try to read default WiFi password from eFuse
 static bool read_wifi_pass_from_efuse(char *key_buf)
 {
@@ -147,7 +174,7 @@ static void replace_mac_ap_pass_with_efuse_one(void)
     {
         return;
     }
-    if (storage_iface->write_str(KEY_AP_PASS, efuse_ap_pass) == ESP_OK) {
+    if (storage_write(KEY_AP_PASS, efuse_ap_pass) == ESP_OK) {
         ESP_LOGW(TAG, "The access point password derived from the MAC is replaced by the factory one from eFuse");
     } else {
         ESP_LOGE(TAG, "Failed to replace the access point password derived from the MAC");
@@ -319,7 +346,7 @@ esp_err_t setting_items_set_defaults(bool only_uninitialized)
         if ((only_uninitialized == false) || !storage_iface->has_key(item->key)) {
             const char *default_value = get_setting_default_value(item);
 
-            esp_err_t ret = storage_iface->write_str(item->key, default_value);
+            esp_err_t ret = storage_write(item->key, default_value);
             if (ret == ESP_OK) {
                 ESP_LOGI(TAG, "Set default %s = %s", item->key, setting_items_value_for_log(item->key, default_value));
             } else {
@@ -457,7 +484,7 @@ esp_err_t setting_items_migrate_port_mode(void)
 
         // Best-effort: port_mode is already migrated, so a failed erase only leaves a
         // stale record behind and must not abort the remaining ports.
-        esp_err_t erase_ret = storage_iface->erase_key(bridge_mode_key);
+        esp_err_t erase_ret = storage_erase(bridge_mode_key);
         if (erase_ret != ESP_OK) {
             ESP_LOGW(TAG, "Migration: failed to erase stale legacy %s (%s)",
                      bridge_mode_key, esp_err_to_name(erase_ret));
@@ -512,7 +539,7 @@ esp_err_t setting_items_save(const char *key, const char *value)
         return validate_ret;
     }
 
-    esp_err_t result = storage_iface->write_str(key, value);
+    esp_err_t result = storage_write(key, value);
     if (result == ESP_OK) {
         ESP_LOGD(TAG, "Saved setting %s = %s", key, setting_items_value_for_log(key, value));
     } else {

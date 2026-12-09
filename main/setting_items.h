@@ -2,6 +2,7 @@
 
 #include <esp_err.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #define SETTING_ITEM_MAX_STR_LEN            64          // WPA2 passwords can be up to 63 characters + null terminator
 
@@ -183,6 +184,10 @@ const char *setting_items_ap_pass_source(void);
 
 // The value to write to the log for this setting: "[HIDDEN]" for a password, the value itself otherwise.
 const char *setting_items_value_for_log(const char *key, const char *value);
+
+// Moves after every write to the settings storage and never on a read. A reader that keeps a copy of
+// a setting, because reading the storage is slow, reads it again only once this number has moved.
+uint32_t setting_items_generation(void);
 
 // Validate a setting value without writing to NVS.
 // Returns ESP_OK if valid (or no validator), ESP_ERR_INVALID_ARG if validation fails,
