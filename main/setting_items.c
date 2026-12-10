@@ -49,32 +49,9 @@ static char mac_ap_pass[WIFI_PASS_BUFFER_SIZE] = {0};
 static bool factory_ap_passes_read = false;
 static bool hostname_generated = false;
 
-// Moves after every write to the storage: see setting_items_generation().
-static uint32_t settings_generation = 0;
-
-// Every write to the storage goes through these two, so that the generation misses none of them.
-static esp_err_t storage_write(const char *key, const char *value)
-{
-    esp_err_t result = storage_iface->write_str(key, value);
-    if (result == ESP_OK) {
-        (void)__atomic_add_fetch(&settings_generation, 1, __ATOMIC_RELEASE);
-    }
-    return result;
-}
-
-static esp_err_t storage_erase(const char *key)
-{
-    esp_err_t result = storage_iface->erase_key(key);
-    if (result == ESP_OK) {
-        (void)__atomic_add_fetch(&settings_generation, 1, __ATOMIC_RELEASE);
-    }
-    return result;
-}
-
-uint32_t setting_items_generation(void)
-{
-    return __atomic_load_n(&settings_generation, __ATOMIC_ACQUIRE);
-}
+// Every write to the storage goes through these two, so that the generations miss none of them.
+static esp_err_t storage_write(const char *key, const char *value);
+static esp_err_t storage_erase(const char *key);
 
 // Try to read default WiFi password from eFuse
 static bool read_wifi_pass_from_efuse(char *key_buf)
@@ -333,6 +310,44 @@ static const setting_item_t *find_setting_item(const char *key)
         }
     }
     return NULL;
+}
+
+// How many times each setting has been written: see setting_items_generation().
+static uint32_t setting_generations[ARRAY_SIZE(setting_items)];
+
+static void note_setting_written(const char *key)
+{
+    const setting_item_t *item = find_setting_item(key);
+    if (item != NULL) {
+        (void)__atomic_add_fetch(&setting_generations[item - setting_items], 1, __ATOMIC_RELEASE);
+    }
+}
+
+static esp_err_t storage_write(const char *key, const char *value)
+{
+    esp_err_t result = storage_iface->write_str(key, value);
+    if (result == ESP_OK) {
+        note_setting_written(key);
+    }
+    return result;
+}
+
+static esp_err_t storage_erase(const char *key)
+{
+    esp_err_t result = storage_iface->erase_key(key);
+    if (result == ESP_OK) {
+        note_setting_written(key);
+    }
+    return result;
+}
+
+uint32_t setting_items_generation(const char *key)
+{
+    const setting_item_t *item = find_setting_item(key);
+    if (item == NULL) {
+        return 0;
+    }
+    return __atomic_load_n(&setting_generations[item - setting_items], __ATOMIC_ACQUIRE);
 }
 
 esp_err_t setting_items_set_defaults(bool only_uninitialized)

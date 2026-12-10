@@ -185,9 +185,10 @@ const char *setting_items_ap_pass_source(void);
 // The value to write to the log for this setting: "[HIDDEN]" for a password, the value itself otherwise.
 const char *setting_items_value_for_log(const char *key, const char *value);
 
-// Moves after every write to the settings storage and never on a read. A reader that keeps a copy of
-// a setting, because reading the storage is slow, reads it again only once this number has moved.
-uint32_t setting_items_generation(void);
+// Moves after every write of this setting to the storage and never on a read; 0 for an unknown key. A
+// reader that keeps a copy of a setting, because reading the storage is slow, reads it again only once
+// this number has moved.
+uint32_t setting_items_generation(const char *key);
 
 // Validate a setting value without writing to NVS.
 // Returns ESP_OK if valid (or no validator), ESP_ERR_INVALID_ARG if validation fails,

@@ -32,6 +32,7 @@ typedef struct {
 void mock_setting_items_set_web_port(int port);
 void mock_setting_items_set_allowed_hosts(const char *value);
 int mock_setting_items_hostname_reads(void);
+void mock_setting_items_write_other(void);
 
 // Return the value recorded for a response header set during request handling,
 // or NULL if the handler never set that header. Handlers may set multiple
@@ -850,9 +851,9 @@ void test_http_server_serves_allowed_names(void)
 }
 
 // A read of the settings storage is slow (it is flash), and the Host check runs on every request.
-void test_http_server_host_check_reads_the_names_again_only_after_a_settings_write(void)
+void test_http_server_host_check_reads_the_names_again_only_after_they_change(void)
 {
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - the names are read again only after a settings write");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - the names are read again only after they change");
 
     mock_setting_items_set_web_port(WEB_PORT);
     TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
@@ -861,6 +862,11 @@ void test_http_server_host_check_reads_the_names_again_only_after_a_settings_wri
     int reads = mock_setting_items_hostname_reads();
     mock_simulate_http_request(HTTP_GET, "/info");
     mock_simulate_http_request(HTTP_GET, "/info");
+    mock_simulate_http_request(HTTP_GET, "/info");
+    TEST_ASSERT_EQUAL_INT(1, mock_setting_items_hostname_reads() - reads);
+
+    // Another setting written, e.g. a port mode, which a client often changes right before it connects.
+    mock_setting_items_write_other();
     mock_simulate_http_request(HTTP_GET, "/info");
     TEST_ASSERT_EQUAL_INT(1, mock_setting_items_hostname_reads() - reads);
 
@@ -1070,7 +1076,7 @@ int main(void)
     RUN_TEST(test_http_server_refuses_a_foreign_host_on_static_files);
     RUN_TEST(test_http_server_serves_its_own_names);
     RUN_TEST(test_http_server_serves_allowed_names);
-    RUN_TEST(test_http_server_host_check_reads_the_names_again_only_after_a_settings_write);
+    RUN_TEST(test_http_server_host_check_reads_the_names_again_only_after_they_change);
     RUN_TEST(test_http_server_refuses_an_overlong_host);
     RUN_TEST(test_http_server_passes_the_user_ctx_of_the_handler);
     RUN_TEST(test_http_server_closes_a_websocket_upgrade_with_a_foreign_host);

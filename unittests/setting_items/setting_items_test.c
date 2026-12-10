@@ -1130,30 +1130,36 @@ void test_passwords_are_hidden_in_the_log(void)
     TEST_ASSERT_EQUAL_STRING("WB-MGE-030405", setting_items_value_for_log(KEY_AP_SSID, "WB-MGE-030405"));
 }
 
-// Readers that keep a copy of a setting (the Host check) read it again only when this number moves.
-void test_generation_moves_on_a_write_only(void)
+// Readers that keep a copy of a setting (the Host check) read it again only when its number moves.
+void test_generation_moves_on_a_write_of_that_setting_only(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Generation: moves on a write, not on a read or a failed write");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE,
+                        "Generation: moves on a write of that setting, not on a read or another write");
     LOG_MESSAGE();
 
     char value[SETTING_ITEM_MAX_STR_LEN] = {0};
-    uint32_t generation = setting_items_generation();
+    uint32_t generation = setting_items_generation(KEY_HOSTNAME);
 
     TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_HOSTNAME, value));
-    TEST_ASSERT_EQUAL_UINT32(generation, setting_items_generation());
+    TEST_ASSERT_EQUAL_UINT32(generation, setting_items_generation(KEY_HOSTNAME));
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_LOGIN, "operator"));
+    TEST_ASSERT_EQUAL_UINT32(generation, setting_items_generation(KEY_HOSTNAME));
 
     TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_HOSTNAME, "test-host"));
-    TEST_ASSERT_NOT_EQUAL(generation, setting_items_generation());
+    TEST_ASSERT_NOT_EQUAL(generation, setting_items_generation(KEY_HOSTNAME));
 
-    generation = setting_items_generation();
+    generation = setting_items_generation(KEY_HOSTNAME);
     TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_set_defaults(false));
-    TEST_ASSERT_NOT_EQUAL(generation, setting_items_generation());
+    TEST_ASSERT_NOT_EQUAL(generation, setting_items_generation(KEY_HOSTNAME));
 
-    generation = setting_items_generation();
+    generation = setting_items_generation(KEY_HOSTNAME);
     mock_storage_write_error_code = ESP_FAIL;
     TEST_ASSERT_NOT_EQUAL(ESP_OK, setting_items_save(KEY_HOSTNAME, "other-host"));
-    TEST_ASSERT_EQUAL_UINT32(generation, setting_items_generation());
+    TEST_ASSERT_EQUAL_UINT32(generation, setting_items_generation(KEY_HOSTNAME));
+
+    TEST_ASSERT_EQUAL_UINT32(0, setting_items_generation("no-such-setting"));
 }
 
 // Test setting_items_validate function
@@ -1532,7 +1538,7 @@ int main(void)
     RUN_TEST(test_ap_pass_source_follows_the_default_on_a_storage_read_error);
 
     RUN_TEST(test_passwords_are_hidden_in_the_log);
-    RUN_TEST(test_generation_moves_on_a_write_only);
+    RUN_TEST(test_generation_moves_on_a_write_of_that_setting_only);
     RUN_TEST(test_setting_items_validate);
     RUN_TEST(test_setting_items_set_defaults_force);
 

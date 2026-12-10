@@ -113,11 +113,14 @@ static size_t checked_handlers_count = 0;
 
 // The names the Host check lets through, kept here because the check runs on every request and a
 // read of the settings storage is slow: on a busy device it delayed every handler, the WebSocket
-// ones included, by a noticeable time. Read again whenever the settings have been written since.
-// Only the server task uses it, so it needs no lock.
+// ones included, by a noticeable time. Read again once either of the two settings has been written,
+// and only then: a write of any other setting, such as the port mode a client often sets right
+// before it opens the sniffer WebSocket, leaves them be. Only the server task uses it, so it needs
+// no lock.
 typedef struct {
     bool valid;
-    uint32_t generation;
+    uint32_t hostname_generation;
+    uint32_t allowed_names_generation;
     char hostname[SETTING_ITEM_MAX_STR_LEN];
     char allowed_names[SETTING_ITEM_MAX_STR_LEN];
 } http_server_device_names_t;
@@ -126,13 +129,17 @@ static http_server_device_names_t device_names;
 
 static const http_server_device_names_t *http_server_device_names(void)
 {
-    // The generation is taken before the reads: a write landing in between moves it once more, and
-    // the next request reads the names again.
-    uint32_t generation = setting_items_generation();
-    if ((!device_names.valid) || (device_names.generation != generation)) {
+    // The generations are taken before the reads: a write landing in between moves one of them once
+    // more, and the next request reads the names again.
+    uint32_t hostname_generation = setting_items_generation(KEY_HOSTNAME);
+    uint32_t allowed_names_generation = setting_items_generation(KEY_ALLOWED_HOSTS);
+    if ((!device_names.valid) || (device_names.hostname_generation != hostname_generation) ||
+        (device_names.allowed_names_generation != allowed_names_generation))
+    {
         setting_items_read(KEY_HOSTNAME, device_names.hostname);
         setting_items_read(KEY_ALLOWED_HOSTS, device_names.allowed_names);
-        device_names.generation = generation;
+        device_names.hostname_generation = hostname_generation;
+        device_names.allowed_names_generation = allowed_names_generation;
         device_names.valid = true;
     }
     return &device_names;
