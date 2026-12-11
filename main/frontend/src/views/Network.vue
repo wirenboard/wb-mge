@@ -51,12 +51,8 @@ const securityProtocol: WiFiSecuityProtocol[] = ['open', 'wpa2_psk', 'wpa3_psk']
 const wifiSettings = computed(() => data.value!.wifi as NonNullable<Settings['wifi']>);
 
 // The device never sends the network key back. The stored one is kept when the field is left
-// empty, unless there is none or it belongs to another network or another kind of security.
-const staPassRequired = computed(() =>
-  !wifiSettings.value.sta_pass_set
-  || wifiSettings.value.sta_ssid !== initData.value?.wifi?.sta_ssid
-  || wifiSettings.value.sta_auth !== initData.value?.wifi?.sta_auth
-);
+// empty, for another network or another kind of security too: several networks often share a key.
+const staPassRequired = computed(() => !wifiSettings.value.sta_pass_set);
 
 // Nor the access point key: the stored one is kept unless there is none yet.
 const apPassRequired = computed(() => !wifiSettings.value.ap_pass_set);

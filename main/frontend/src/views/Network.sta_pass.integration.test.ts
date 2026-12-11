@@ -4,7 +4,9 @@
  * NW-I-010 — with a key stored for the same network the field is empty, optional and says the key
  *            is set; saving leaves sta_pass out of the request, so the stored key is kept.
  * NW-I-011 — a typed key is sent.
- * NW-I-012 — another network, or no key stored at all, makes the field required.
+ * NW-I-012 — with no key stored the field is required.
+ * NW-I-014 — another network or another kind of security keeps the stored key, as before the key
+ *            stopped coming back: the field stays optional and saving leaves sta_pass out.
  * NW-I-013 — an open network sends an empty key.
  */
 
@@ -141,18 +143,28 @@ describe('Network.vue — the Wi-Fi network key', () => {
     wrapper.unmount();
   });
 
-  it('NW-I-012: another network or no stored key makes the key required', async () => {
-    const unset = await mountNetwork(makeWifi({ sta_pass_set: false }));
-    expect(staPass(unset).required).toBe(true);
-    expect(staPass(unset).placeholder).toBe('Enter password');
-    unset.unmount();
+  it('NW-I-012: no stored key makes the key required', async () => {
+    const wrapper = await mountNetwork(makeWifi({ sta_pass_set: false }));
+    expect(staPass(wrapper).required).toBe(true);
+    expect(staPass(wrapper).placeholder).toBe('Enter password');
 
+    wrapper.unmount();
+  });
+
+  it('NW-I-014: another network or another kind of security keeps the stored key', async () => {
     const wrapper = await mountNetwork(makeWifi());
     const { useSettings } = await import('@/common/settings');
     const { data } = vi.mocked(useSettings).mock.results.at(-1)!.value;
     data.value.wifi.sta_ssid = 'Warehouse';
+    data.value.wifi.sta_auth = 'wpa3_psk';
     await flushPromises();
-    expect(staPass(wrapper).required).toBe(true);
+    expect(staPass(wrapper).required).toBe(false);
+    expect(staPass(wrapper).placeholder).toBe('Type to change');
+
+    const sent = await saveWifi(wrapper);
+    expect(sent.sta_ssid).toBe('Warehouse');
+    expect(sent.sta_auth).toBe('wpa3_psk');
+    expect(sent).not.toHaveProperty('sta_pass');
 
     wrapper.unmount();
   });
