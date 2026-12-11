@@ -126,7 +126,7 @@ describe('Network.vue — the access point key', () => {
 
     expect(apPass(wrapper).value).toBe('');
     expect(apPass(wrapper).required).toBe(false);
-    expect(apPass(wrapper).placeholder).toBe('Set; leave empty to keep it');
+    expect(apPass(wrapper).placeholder).toBe('Type to change');
 
     const sent = await saveWifi(wrapper);
     expect(sent.ap_ssid).toBe('TestAP');

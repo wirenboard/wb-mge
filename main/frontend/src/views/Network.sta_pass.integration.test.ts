@@ -122,7 +122,7 @@ describe('Network.vue — the Wi-Fi network key', () => {
 
     expect(staPass(wrapper).value).toBe('');
     expect(staPass(wrapper).required).toBe(false);
-    expect(staPass(wrapper).placeholder).toBe('Set; leave empty to keep it');
+    expect(staPass(wrapper).placeholder).toBe('Type to change');
 
     const sent = await saveWifi(wrapper);
     expect(sent.sta_ssid).toBe('Office');
