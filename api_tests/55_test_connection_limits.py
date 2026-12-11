@@ -5,8 +5,9 @@ it used to stop accepting at all, so the web interface was gone until the idle c
 now it closes the least recently used session to take the new client.
 
 The Modbus TCP servers admit a limited number of clients, every one of which holds a socket and
-a receiver task: 4 on each gateway port, 8 on the cache server. A client beyond the limit is
-closed at once. The gateway's limit is checked in 21_test_gateway_e2e_multiconn.py.
+a receiver task: 4 on each gateway port, 8 on the cache server, and 10 on all of them together,
+as many as the device has RAM for. A client beyond a limit is closed at once. The gateway's own
+limit is checked in 21_test_gateway_e2e_multiconn.py.
 
 The lwIP socket budget covers all of it at once, so with every Modbus place taken the web
 server still gets all its slots.
@@ -23,6 +24,7 @@ from conftest import QEMU_LOG_PATH, build_gateway_fixture
 WEB_SLOTS = 12                  # HTTP_SERVER_MAX_OPEN_SOCKETS in http_server.h
 GATEWAY_MAX_CLIENTS = 4         # MODBUS_TCP_MAX_CLIENTS in modbus_tcp.h
 CACHE_MAX_CLIENTS = 8           # CACHE_MODBUS_SERVER_MAX_CLIENTS in cache_modbus_server.h
+POOL_SIZE = 10                  # MODBUS_TCP_CLIENT_POOL_SIZE in modbus_tcp.h
 CONNECT_TIMEOUT_S = 15.0        # rides out a SYN drop in QEMU's emulated OpenETH
 
 
@@ -129,6 +131,40 @@ def test_cache_server_admits_a_limited_number_of_clients(cache_server_on_forward
         _close_all(clients)
 
 
+def _connect_all(port, count):
+    sockets = []
+    for _ in range(count):
+        sockets.append(_connect(port))
+        time.sleep(0.05)
+    return sockets
+
+
+@pytest.mark.timeout(300)
+def test_gateway_ports_and_cache_server_share_a_pool_of_clients(
+        gateway_port1, gateway_port2, cache_server_on_forwarded_port):
+    held = []
+    try:
+        held += _connect_all(qemu_ports.CACHE_MODBUS_HOST_PORT, CACHE_MAX_CLIENTS)
+        held += _connect_all(qemu_ports.GATEWAY_HOST_PORT, POOL_SIZE - CACHE_MAX_CLIENTS)
+        time.sleep(1.0)
+        assert not any(_closed_by_server(sock, 0.2) for sock in held), "the pool has room for all of them"
+
+        # The gateway ports still have places of their own, the pool has none.
+        for port in (qemu_ports.GATEWAY_HOST_PORT, qemu_ports.TRANSPARENT_PORT2_HOST_PORT):
+            extra = _connect(port)
+            try:
+                assert _closed_by_server(extra, 5), f"port {port}: a client beyond the pool must be closed"
+            finally:
+                extra.close()
+
+        held.pop(0).close()             # a cache client leaves and gives its place back
+        time.sleep(0.5)
+        held.append(_connect(qemu_ports.TRANSPARENT_PORT2_HOST_PORT))
+        assert not _closed_by_server(held[-1], 2), "the freed place in the pool must be taken again"
+    finally:
+        _close_all(held)
+
+
 def _firmware_log_size():
     return QEMU_LOG_PATH.stat().st_size if QEMU_LOG_PATH.is_file() else 0
 
@@ -141,26 +177,19 @@ def _firmware_log_since(offset):
 
 @pytest.mark.timeout(300)
 def test_web_interface_answers_with_every_modbus_place_and_web_slot_taken(
-        gateway_port1, gateway_port2, cache_server_on_forwarded_port, api, is_qemu):
+        gateway_port1, cache_server_on_forwarded_port, api, is_qemu):
     if not is_qemu:
         pytest.skip("reads the firmware log of the QEMU run")
     log_offset = _firmware_log_size()
     held = []
     try:
-        modbus_places = ((qemu_ports.GATEWAY_HOST_PORT, GATEWAY_MAX_CLIENTS),
-                         (qemu_ports.TRANSPARENT_PORT2_HOST_PORT, GATEWAY_MAX_CLIENTS),
-                         (qemu_ports.CACHE_MODBUS_HOST_PORT, CACHE_MAX_CLIENTS))
-        for port, places in modbus_places:
-            for _ in range(places):
-                held.append(_connect(port))
-                time.sleep(0.05)
+        held += _connect_all(qemu_ports.CACHE_MODBUS_HOST_PORT, CACHE_MAX_CLIENTS)
+        held += _connect_all(qemu_ports.GATEWAY_HOST_PORT, POOL_SIZE - CACHE_MAX_CLIENTS)
         time.sleep(1.0)
         closed = [i for i, sock in enumerate(held) if _closed_by_server(sock, 0.2)]
         assert not closed, f"every Modbus client within the limits must be admitted; closed: {closed}"
 
-        for _ in range(WEB_SLOTS):
-            held.append(_connect(qemu_ports.HTTP_HOST_PORT))
-            time.sleep(0.05)
+        held += _connect_all(qemu_ports.HTTP_HOST_PORT, WEB_SLOTS)
         time.sleep(1.0)
 
         resp = api.session.get(f"{api.base_url}/info", timeout=20)

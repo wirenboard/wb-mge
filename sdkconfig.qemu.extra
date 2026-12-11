@@ -12,8 +12,8 @@ CONFIG_HTTPD_WS_SUPPORT=y
 # sdkconfig.defaults, and the auto-generated sdkconfig.qemu.minimal pins
 # CONFIG_LWIP_MAX_SOCKETS=15 and CONFIG_LWIP_MAX_ACTIVE_TCP=16. If you change the values
 # here, change sdkconfig.defaults too.
-CONFIG_LWIP_MAX_SOCKETS=36
-CONFIG_LWIP_MAX_ACTIVE_TCP=32
+CONFIG_LWIP_MAX_SOCKETS=32
+CONFIG_LWIP_MAX_ACTIVE_TCP=28
 CONFIG_SPIRAM=y
 
 # Use a QEMU-specific partition table with factory + ota_0 + ota_1.

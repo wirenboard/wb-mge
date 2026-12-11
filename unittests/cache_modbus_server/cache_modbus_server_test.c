@@ -51,6 +51,7 @@ void mock_tcp_server_reset(void);
  * avoid pulling the full public header's includes into the host test. */
 esp_err_t cache_modbus_server_init(int port);
 tcp_desc_t *mock_tcp_server_desc(void);
+tcp_server_pool_t *modbus_tcp_client_pool(void);
 esp_err_t cache_modbus_server_deinit(void);
 int       cache_modbus_server_get_port(void);
 
@@ -656,6 +657,8 @@ void test_cache_modbus_server_takes_a_limited_number_of_clients(void)
 
     TEST_ASSERT_EQUAL_INT(ESP_OK, cache_modbus_server_init(504));
     TEST_ASSERT_EQUAL_UINT32(8, mock_tcp_server_desc()->max_connections);
+    TEST_ASSERT_EQUAL_PTR_MESSAGE(modbus_tcp_client_pool(), mock_tcp_server_desc()->pool,
+        "the cache server shares the clients the device has memory for with the gateway ports");
     cache_modbus_server_deinit();
 }
 

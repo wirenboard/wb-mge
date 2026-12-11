@@ -906,6 +906,9 @@ void test_gateway_takes_a_limited_number_of_clients(void)
     TEST_ASSERT_EQUAL_UINT32(4, s_init_tcp_desc.max_connections);
     TEST_ASSERT_TRUE_MESSAGE(s_init_tcp_desc.max_connections <= MBTCP_REASM_MAX_CONNS,
         "every admitted client must get a reassembly slot");
+    TEST_ASSERT_EQUAL_PTR_MESSAGE(modbus_tcp_client_pool(), s_init_tcp_desc.pool,
+        "the gateway ports and the cache server share the clients the device has memory for");
+    TEST_ASSERT_EQUAL_UINT32(10, modbus_tcp_client_pool()->max_clients);
     modbus_tcp_deinit_port(0);
 }
 

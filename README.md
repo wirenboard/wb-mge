@@ -668,11 +668,13 @@ their connection, cannot lock everybody out of the web interface; the sniffer pa
 WebSocket by itself. A reply that a client does not read is given up after 5 s.
 
 The Modbus TCP gateway takes at most 4 clients on each of its ports (502, 503), the cache server
-(504) at most 8: every client holds a socket and a task of its own. A client beyond the limit is
-disconnected at once; the place is free again once a client leaves. The device has sockets for
-every Modbus place and every web server connection at once, so with all Modbus places taken the
-web interface still answers. `main/main.c` checks that budget at compile time against
-`CONFIG_LWIP_MAX_SOCKETS` and `CONFIG_LWIP_MAX_ACTIVE_TCP`.
+(504) at most 8, and all of them together at most 10: every client holds a socket and a task with
+about 4.5 KB of RAM, and the device has about 77 KB free. A transparent bridge takes one client.
+A client beyond a limit is disconnected at once; the place is free again once a client leaves.
+With every place taken, a transparent bridge on the other port and 12 idle web connections, the
+web interface still answers and the device keeps about 40 KB free (measured on a device; at 14
+clients it ran out of memory). The sockets cover all of it at once; `main/main.c` checks that
+budget at compile time against `CONFIG_LWIP_MAX_SOCKETS` and `CONFIG_LWIP_MAX_ACTIVE_TCP`.
 
 ## Wi-Fi Access Point Password
 

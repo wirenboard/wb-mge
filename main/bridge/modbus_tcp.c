@@ -242,6 +242,14 @@ typedef struct {
 _Static_assert(MODBUS_TCP_MAX_CLIENTS <= MBTCP_REASM_MAX_CONNS,
                "every client the gateway admits gets a reassembly slot");
 
+static tcp_server_pool_t s_client_pool = {.max_clients = MODBUS_TCP_CLIENT_POOL_SIZE, .clients = 0};
+
+
+tcp_server_pool_t *modbus_tcp_client_pool(void)
+{
+    return &s_client_pool;
+}
+
 /* Single-pass frame separation — used as fallback when the reassembly table is full.
  * Processes only frames that fit entirely within [data, data+len). */
 static unsigned separate_and_push_one_pass(
@@ -702,6 +710,7 @@ esp_err_t modbus_tcp_init_port(unsigned index, serial_config_t *config,
 
     (*tcp_desc)->close_handler = on_tcp_conn_close;
     tcp_server_set_max_connections(*tcp_desc, MODBUS_TCP_MAX_CLIENTS);
+    tcp_server_join_pool(*tcp_desc, modbus_tcp_client_pool());
 
     ctx->index = index;
     ctx->serial_desc = *serial_desc;

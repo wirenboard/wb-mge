@@ -3,6 +3,7 @@
 #include "mb_device.h"
 #include "modbus_helpers.h"
 #include "tcp_server.h"
+#include "modbus_tcp.h"
 #include "tcp_desc.h"
 #include "mbtcp_reasm.h"
 #include "setting_items.h"
@@ -27,6 +28,8 @@ static int s_port = 0;
 
 _Static_assert(CACHE_MODBUS_SERVER_MAX_CLIENTS <= MBTCP_REASM_MAX_CONNS,
                "every client the cache server admits gets a reassembly slot");
+_Static_assert(CACHE_MODBUS_SERVER_MAX_CLIENTS <= MODBUS_TCP_CLIENT_POOL_SIZE,
+               "the shared pool must leave the cache server all its places while the gateway is idle");
 
 /* ---- Modbus exception codes (aliases of the canonical modbus_helpers set) - */
 
@@ -433,6 +436,7 @@ esp_err_t cache_modbus_server_init(int port)
     s_port = port;
     s_tcp_desc->close_handler = on_conn_close;   /* free reassembly slot on close */
     tcp_server_set_max_connections(s_tcp_desc, CACHE_MODBUS_SERVER_MAX_CLIENTS);
+    tcp_server_join_pool(s_tcp_desc, modbus_tcp_client_pool());
     return ESP_OK;
 }
 

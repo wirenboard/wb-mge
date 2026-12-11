@@ -238,7 +238,34 @@ static int accept_connection(int listen_sock, struct sockaddr_storage* source_ad
 typedef struct {
     tcp_desc_t *desc;
     int client_sock;
+    tcp_server_pool_t *pool;    // the pool the client took a place in, NULL if none
 } receiver_task_args_t;
+
+
+// Takes a place for a new client in the server's pool. False when the pool is full; true when
+// there is no pool.
+static bool pool_take_place(tcp_server_pool_t *pool)
+{
+    if (pool == NULL) {
+        return true;
+    }
+    uint32_t clients = __atomic_load_n(&pool->clients, __ATOMIC_SEQ_CST);
+    do {
+        if (clients >= pool->max_clients) {
+            return false;
+        }
+    } while (!__atomic_compare_exchange_n(&pool->clients, &clients, (clients + 1), false,
+                                          __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+    return true;
+}
+
+
+static void pool_give_back_place(tcp_server_pool_t *pool)
+{
+    if (pool != NULL) {
+        __atomic_fetch_sub(&pool->clients, 1, __ATOMIC_SEQ_CST);
+    }
+}
 
 
 // Point the descriptor's send target at a client connection, under conn_lock so a producer
@@ -352,7 +379,7 @@ static void log_send_error(tcp_desc_t *desc, int send_errno)
 
 // Runs the recv/dispatch/close lifecycle for one accepted connection.
 // Shared by receiver_task (production) and the unit-test entry point.
-static void run_receiver(tcp_desc_t *desc, int client_sock)
+static void run_receiver(tcp_desc_t *desc, int client_sock, tcp_server_pool_t *pool)
 {
     char rx_buffer[RX_BUFFER_SIZE];
     int len;
@@ -453,6 +480,7 @@ static void run_receiver(tcp_desc_t *desc, int client_sock)
     // this count reaches zero, and retire_client_conn() dereferences desc — including its
     // mutex — right up to the unlock. Publishing "done" before the descriptor is actually
     // done with is a use-after-free waiting to happen.
+    pool_give_back_place(pool);
     __atomic_fetch_sub(&desc->active_connections, 1, __ATOMIC_SEQ_CST);
 }
 
@@ -464,9 +492,10 @@ static void receiver_task(void *pvParameters)
     receiver_task_args_t *args = (receiver_task_args_t *)pvParameters;
     tcp_desc_t *desc = args->desc;
     int client_sock = args->client_sock;
+    tcp_server_pool_t *pool = args->pool;
     free(args);
 
-    run_receiver(desc, client_sock);
+    run_receiver(desc, client_sock, pool);
 
     vTaskDelete(NULL);
 }
@@ -614,15 +643,27 @@ static void tcp_server_task(void *pvParameters)
             continue;
         }
 
+        // A server in a pool also needs a place there: every client costs a task, and the
+        // device has memory for a limited number of them in all. The place goes with the
+        // client, so only a client that took one gives it back.
+        tcp_server_pool_t *pool = desc->pool;
+        if (!pool_take_place(pool)) {
+            ESP_LOGI(TAG, "Port %d: shared client limit reached, rejecting new client", desc->port);
+            retire_client_conn(desc, client_sock);
+            continue;
+        }
+
         // Allocate args for receiver_task on the heap; freed by receiver_task itself
         receiver_task_args_t *args = malloc(sizeof(receiver_task_args_t));
         if (!args) {
             ESP_LOGE(TAG, "Port %d: failed to allocate receiver_task args, closing connection", desc->port);
             retire_client_conn(desc, client_sock);
+            pool_give_back_place(pool);
             continue;
         }
         args->desc = desc;
         args->client_sock = client_sock;
+        args->pool = pool;
 
         // Register the socket BEFORE publishing the connection via active_connections.
         // tcp_server_connected() reports "connected" the moment the counter goes up, and
@@ -659,6 +700,7 @@ static void tcp_server_task(void *pvParameters)
             // run_receiver(), the decrement comes after that, because deinit() may free
             // desc the moment the count reaches zero.
             retire_client_conn(desc, client_sock);
+            pool_give_back_place(pool);
             __atomic_fetch_sub(&desc->active_connections, 1, __ATOMIC_SEQ_CST);
         }
     }
@@ -743,6 +785,14 @@ void tcp_server_set_max_connections(tcp_desc_t *desc, uint32_t max_connections)
 {
     if (desc) {
         desc->max_connections = max_connections;
+    }
+}
+
+
+void tcp_server_join_pool(tcp_desc_t *desc, tcp_server_pool_t *pool)
+{
+    if (desc) {
+        desc->pool = pool;
     }
 }
 
@@ -970,6 +1020,6 @@ esp_err_t tcp_server_deinit(tcp_desc_t *desc)
  * without requiring full task infrastructure. */
 void tcp_server_run_receiver_for_test(tcp_desc_t *desc, int client_sock)
 {
-    run_receiver(desc, client_sock);
+    run_receiver(desc, client_sock, NULL);
 }
 #endif /* __unittest_env__ */

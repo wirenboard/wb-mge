@@ -46,6 +46,13 @@
  */
 #define TCP_DESC_SEND_LOCK_TIMEOUT_MS   20u
 
+// Clients several servers share: a server in a pool admits a client only while both it and the pool
+// have room. The count is changed with atomic builtins, so a pool must live in internal RAM.
+typedef struct {
+    uint32_t max_clients;
+    volatile uint32_t clients;      // admitted now, across every server of the pool
+} tcp_server_pool_t;
+
 typedef struct tcp_desc_t tcp_desc_t;
 
 typedef void (*tcp_receive_handler_t)(struct tcp_desc_t *desc, int client_sock, uint8_t *, size_t);
@@ -118,6 +125,7 @@ typedef struct tcp_desc_t {
     int port;
     tcp_receive_handler_t receive_handler;
     tcp_close_handler_t close_handler;      // optional, may be NULL
+    tcp_server_pool_t *pool;    // NULL = none; see tcp_server_join_pool()
     uint32_t max_connections;   // 0 = unlimited. When the cap is reached the acceptor rejects new clients and keeps the ones already being served (see tcp_server_task).
     // Per-server active connection count (server mode only).
     // Updated via GCC atomic builtins (__atomic_fetch_add/sub, __ATOMIC_SEQ_CST); polled

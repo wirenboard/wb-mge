@@ -35,7 +35,6 @@
 #include "sdkconfig.h"
 #include "bridge.h"
 #include "modbus_tcp.h"
-#include "cache_modbus_server.h"
 
 
 // lwIP sockets the firmware holds whatever its clients do: three of the web server (listen, and
@@ -47,10 +46,10 @@
 #else
     #define MAIN_FIXED_SOCKETS                      6
 #endif
-// The most Modbus TCP clients at once: a gateway on each RS-485 port (a transparent bridge or a TCP
-// client takes one) and the cache server.
-#define MAIN_MODBUS_MAX_CLIENTS     ((BRIDGES_COUNT * MODBUS_TCP_MAX_CLIENTS) + CACHE_MODBUS_SERVER_MAX_CLIENTS)
-// A client on its way in: a Modbus server takes one over its limit, socket and all, only to close
+// The most clients of the RS-485 ports' servers and the cache server at once: the gateway ports and
+// the cache server share a pool, and a port in transparent bridge or TCP client mode has one of its own.
+#define MAIN_BRIDGE_MAX_CLIENTS     (MODBUS_TCP_CLIENT_POOL_SIZE + BRIDGES_COUNT)
+// A client on its way in: a server takes one over its limit, socket and all, only to close
 // it, and lwIP opens the TCP connection of a new web client before the web server, at its limit,
 // has closed the least recently used one to make room. The web server itself never holds more than
 // its slots: it closes that one before it accepts.
@@ -58,10 +57,10 @@
 
 // With every Modbus place taken, the web server must still get all its slots: otherwise Modbus
 // clients, idle ones included, could lock everybody out of the web interface.
-_Static_assert((MAIN_FIXED_SOCKETS + MAIN_MODBUS_MAX_CLIENTS + HTTP_SERVER_MAX_OPEN_SOCKETS + MAIN_INCOMING_CLIENTS)
+_Static_assert((MAIN_FIXED_SOCKETS + MAIN_BRIDGE_MAX_CLIENTS + HTTP_SERVER_MAX_OPEN_SOCKETS + MAIN_INCOMING_CLIENTS)
                    <= CONFIG_LWIP_MAX_SOCKETS,
                "CONFIG_LWIP_MAX_SOCKETS does not cover the web server and the Modbus servers at full load");
-_Static_assert((MAIN_MODBUS_MAX_CLIENTS + HTTP_SERVER_MAX_OPEN_SOCKETS + MAIN_INCOMING_CLIENTS)
+_Static_assert((MAIN_BRIDGE_MAX_CLIENTS + HTTP_SERVER_MAX_OPEN_SOCKETS + MAIN_INCOMING_CLIENTS)
                    <= CONFIG_LWIP_MAX_ACTIVE_TCP,
                "CONFIG_LWIP_MAX_ACTIVE_TCP does not cover the web server and the Modbus servers at full load");
 
