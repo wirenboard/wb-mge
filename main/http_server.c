@@ -25,6 +25,9 @@
 #define MAX_URI_HANDLERS                    40          // Headroom for all endpoints (incl. per-port mode/send/cache handlers)
 #define STACK_SIZE                          (1024 * 6)
 #define MAX_OPEN_SOCKETS                    12          // Increased to allow simultaneous connections from at least 2-3 devices
+// The four browser security headers below plus at most four of a handler's own (Content-Encoding,
+// ETag, Cache-Control, Set-Cookie or Content-Disposition), with room to spare.
+#define MAX_RESP_HEADERS                    12
 
 #define WEB_PORT_FALLBACK                   HTTP_SERVER_DEFAULT_PORT    // Used if unable to read from settings
 
@@ -86,6 +89,14 @@ static char s_etag_css[ETAG_BUF_SIZE]  = {0};
     "to \"Allowed names\" on the System page.\n"
 
 #define HTTP_SERVER_FORBIDDEN_STATUS        "403 Forbidden"
+
+// Set on every reply of a registered handler. The policy lets the page load only its own files,
+// images inlined in its stylesheet and the firmware image from the release server, and nothing may
+// put it into a frame: a page of another site cannot overlay it to steal clicks. The browser must
+// not guess another type than the one a reply names.
+#define HTTP_SERVER_CONTENT_SECURITY_POLICY \
+    "default-src 'self'; img-src 'self' data:; connect-src 'self' https://fw-releases.wirenboard.com; " \
+    "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 // What a person sees after a page of another site sent the device a request that changes something.
 #define HTTP_SERVER_FOREIGN_ORIGIN_BODY \
@@ -224,10 +235,23 @@ static bool __attribute__((noinline)) http_server_refuse_foreign_origin(httpd_re
     return true;
 }
 
+static void http_server_set_security_headers(httpd_req_t *req)
+{
+    httpd_resp_set_hdr(req, "Content-Security-Policy", HTTP_SERVER_CONTENT_SECURITY_POLICY);
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
+}
+
 static esp_err_t http_server_checked_handler(httpd_req_t *req)
 {
     const http_server_checked_handler_t *checked = (const http_server_checked_handler_t *)req->user_ctx;
     req->user_ctx = checked->user_ctx;
+
+    // Not on a WebSocket: the handshake reply is the server's own, and frames have no headers.
+    if (!checked->is_websocket) {
+        http_server_set_security_headers(req);
+    }
 
     // Frames of an open WebSocket carry no headers: their connection passed the check at the handshake.
     bool is_frame = (checked->is_websocket && (req->method != HTTP_GET));
@@ -510,6 +534,7 @@ esp_err_t http_server_init_port(uint16_t port)
     httpd_current_config.max_uri_handlers = MAX_URI_HANDLERS;
     httpd_current_config.stack_size = STACK_SIZE;
     httpd_current_config.max_open_sockets = MAX_OPEN_SOCKETS;
+    httpd_current_config.max_resp_headers = MAX_RESP_HEADERS;
     httpd_current_config.server_port = port;
     httpd_current_config.recv_wait_timeout = HTTP_RECV_WAIT_TIMEOUT_S;
 

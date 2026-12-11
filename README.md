@@ -615,6 +615,12 @@ the `Origin` header and it is not the host the request is addressed to. The sche
 not compared, so a proxy in front of the device may serve it over HTTPS. Scripts and other clients
 send no `Origin` and are served as before. The frontend dev server drops `Origin` in its proxy.
 
+Every reply forbids showing the web interface in a frame of another page
+(`Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`), so a page of another
+site cannot overlay it to steal clicks. The policy also lets the page load only the device's own
+files and the firmware image from `fw-releases.wirenboard.com`; the browser must not guess another
+type than a reply names (`X-Content-Type-Options: nosniff`) and sends no `Referer` to other sites.
+
 ## Logging In to the Web Interface
 
 The factory login and password are `admin`/`admin`. After a login with the factory password the

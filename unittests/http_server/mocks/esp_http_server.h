@@ -164,7 +164,7 @@ extern httpd_req_t* mock_current_request;
 // individually instead of only inspecting the last header written.
 #define MOCK_MAX_HEADERS    16
 extern char mock_header_fields[MOCK_MAX_HEADERS][128];
-extern char mock_header_values[MOCK_MAX_HEADERS][128];
+extern char mock_header_values[MOCK_MAX_HEADERS][256];
 extern int  mock_header_count;
 
 // Response status set via httpd_resp_set_status (defaults to "200 OK").

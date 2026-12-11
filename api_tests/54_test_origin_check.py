@@ -6,6 +6,11 @@ The browser names the page's site in the Origin header of such a request, so a r
 changes something (any method but GET, HEAD and OPTIONS) and a WebSocket upgrade are refused when
 their Origin names another host than Host does: 403, or a closed WebSocket. Clients other than
 browsers send no Origin and are served as before; the scheme and the ports are not compared.
+
+Every reply also tells the browser not to show the web interface in a frame of another page, where
+a page of another site could overlay it to steal clicks (Content-Security-Policy frame-ancestors
+and X-Frame-Options), not to guess another type than the reply names (X-Content-Type-Options), to
+load only the device's own files and to send no Referer to other sites.
 """
 
 import json
@@ -125,3 +130,17 @@ def test_websocket_from_its_own_page_stays_open(api):
             pass                                                # open and quiet: served
     finally:
         ws.close()
+
+
+@pytest.mark.parametrize("path", ["/", "/index.js", "/info"])
+def test_replies_carry_the_browser_security_headers(api, path):
+    resp = api.session.get(f"{api.base_url}{path}", timeout=10)
+
+    assert resp.status_code == 200, f"{path}: {resp.status_code}"
+    csp = resp.headers.get("Content-Security-Policy", "")
+    assert "default-src 'self'" in csp, csp
+    assert "frame-ancestors 'none'" in csp, csp
+    assert "connect-src 'self' https://fw-releases.wirenboard.com" in csp, csp
+    assert resp.headers.get("X-Frame-Options") == "DENY"
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("Referrer-Policy") == "no-referrer"

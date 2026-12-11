@@ -49,7 +49,7 @@ httpd_req_t* mock_last_send_req = NULL;
 httpd_req_t* mock_current_request = NULL;
 
 char mock_header_fields[MOCK_MAX_HEADERS][128] = {{0}};
-char mock_header_values[MOCK_MAX_HEADERS][128] = {{0}};
+char mock_header_values[MOCK_MAX_HEADERS][256] = {{0}};
 int  mock_header_count = 0;
 
 char mock_last_status[64] = {0};
