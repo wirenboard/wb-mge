@@ -537,6 +537,12 @@ esp_err_t http_server_init_port(uint16_t port)
     httpd_current_config.max_resp_headers = MAX_RESP_HEADERS;
     httpd_current_config.server_port = port;
     httpd_current_config.recv_wait_timeout = HTTP_RECV_WAIT_TIMEOUT_S;
+    httpd_current_config.send_wait_timeout = HTTP_SEND_WAIT_TIMEOUT_S;
+    // With every slot taken the server would stop accepting at all, and a client that went away
+    // without closing, or one that only holds its connection, would lock everybody out of the web
+    // interface. Close the least recently used session instead to take the new client; the sniffer
+    // page reconnects its WebSocket by itself if that was the one.
+    httpd_current_config.lru_purge_enable = true;
 
     // Precompute per-asset ETags from the firmware build identity. sys_info is
     // populated by sys_info_init(), which runs before http_server_init(). The

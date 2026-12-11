@@ -1077,11 +1077,10 @@ SNIFFER_STATIC esp_err_t sniffer_ws_handler(httpd_req_t *req)
         auth_request_session(req, &session);
         /* The sniffer has a single client slot. Remember the client we are about to
          * evict so its httpd session can be closed below: overwriting ws_client_fd
-         * alone drops our reference but leaves the old session open forever. With
-         * MAX_OPEN_SOCKETS = 12, lru_purge_enable = false and no WS idle timeout,
-         * such orphans accumulate (second tab, reconnect after a Wi-Fi drop that
-         * never produced a clean TCP close) until httpd stops accepting ANY
-         * connection and the whole web UI goes dark.
+         * alone drops our reference but leaves the old session open until httpd's
+         * LRU purge happens to pick it. Such orphans (second tab, reconnect after a
+         * Wi-Fi drop that never produced a clean TCP close) would take slots of the 12
+         * the web UI has, so close them here at once.
          * Policy — one client, the newest wins — matches the transparent TCP bridge. */
         xSemaphoreTake(ws_mutex, portMAX_DELAY);
         int            old_fd  = ws_client_fd;

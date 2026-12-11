@@ -270,6 +270,17 @@ void test_http_server_config_parameters(void)
         mock_captured_config.recv_wait_timeout,
         "recv_wait_timeout must be set explicitly: the OTA stall limit is derived from it"
     );
+
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(
+        HTTP_SEND_WAIT_TIMEOUT_S,
+        mock_captured_config.send_wait_timeout,
+        "send_wait_timeout must be set explicitly: a client that stops reading must not hold the server"
+    );
+
+    TEST_ASSERT_TRUE_MESSAGE(
+        mock_captured_config.lru_purge_enable,
+        "with every slot taken, the least recently used session must make room for a new client"
+    );
 }
 
 // Test URI handler registration during HTTP server initialization

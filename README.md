@@ -658,6 +658,13 @@ session). Sessions survive a reboot command and a firmware update, not a power l
 WebSocket is closed when the session it was opened with ends: at once on a logout or when sessions
 are dropped, within 30 s once its day is over.
 
+## Connection Limits
+
+The web server holds up to 12 connections. When they are all taken, it closes the one used least
+recently to take a new client, so clients that went away without closing, or ones that only hold
+their connection, cannot lock everybody out of the web interface; the sniffer page reconnects its
+WebSocket by itself. A reply that a client does not read is given up after 5 s.
+
 ## Wi-Fi Access Point Password
 
 The factory access point password is 12 characters written into eFuse at production and printed on

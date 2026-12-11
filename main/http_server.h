@@ -16,6 +16,10 @@
 // changes it.
 #define HTTP_RECV_WAIT_TIMEOUT_S 5
 
+// How long a single blocking write to a client socket may wait. The server has one task, so a client
+// that stops reading its reply must not hold it longer than this.
+#define HTTP_SEND_WAIT_TIMEOUT_S 5
+
 // Start the web server on the port configured in NVS (KEY_WEB_PORT).
 esp_err_t http_server_init(void);
 
