@@ -35,6 +35,8 @@
  * SYS-I-015 — the device name card shows the allowed names; the field's pattern accepts what the
  *              firmware's validator accepts and refuses URLs, ports, underscores and empty labels.
  * SYS-I-016 — saving the device name card sends the allowed names together with the hostname.
+ * SYS-I-019 — the hostname field is required, as long and with the characters the firmware's
+ *              validator accepts, and explains a wrong name as soon as it is typed.
  * SYS-I-017 — the password field starts empty (the device never sends the password); typing a new
  *              one asks for the current password and sends both.
  * SYS-I-018 — saving only the port sends neither password and asks for none.
@@ -599,6 +601,29 @@ describe('System.vue — allowed names', () => {
       expect(pattern.test(value), value).toBe(false);
     }
     expect(wrapper.text()).toContain('Allowed names');
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-019: the hostname field takes what the firmware accepts and explains the rest', async () => {
+    stubManifest(manifest);
+    const wrapper = await mountSystem();
+
+    const input = wrapper.find('#hostname');
+    expect(input.attributes('maxlength')).toBe('31');
+    expect(input.attributes('required')).toBeDefined();
+    const pattern = new RegExp(`^(?:${input.attributes('pattern')})$`, 'v');
+    for (const value of ['mge', 'WB-MGE-1', 'a'.repeat(31)]) {
+      expect(pattern.test(value), value).toBe(true);
+    }
+    for (const value of ['mge.lab', 'mge_1', 'mge 1', 'мге']) {
+      expect(pattern.test(value), value).toBe(false);
+    }
+
+    const element = input.element as HTMLInputElement;
+    element.value = 'mge.lab';
+    await input.trigger('input');
+    expect(element.validationMessage).toBe('Use only Latin letters, numbers and hyphens');
 
     wrapper.unmount();
   });

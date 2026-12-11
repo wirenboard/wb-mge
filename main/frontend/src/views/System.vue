@@ -28,6 +28,9 @@ const DNS_LABEL_PATTERN = '[A-Za-z0-9]([A-Za-z0-9\\-]*[A-Za-z0-9])?';
 const DNS_NAME_PATTERN = `${DNS_LABEL_PATTERN}(\\.${DNS_LABEL_PATTERN})*`;
 const ALLOWED_HOSTS_PATTERN = `[ ,]*(${DNS_NAME_PATTERN}([ ,]+${DNS_NAME_PATTERN})*[ ,]*)?`;
 const ALLOWED_HOSTS_MAX_LENGTH = 63;
+// As the firmware's validate_hostname() accepts it.
+const HOSTNAME_PATTERN = '[A-Za-z0-9\\-]+';
+const HOSTNAME_MAX_LENGTH = 31;
 
 const { t, locale } = useI18n();
 const language = ref<Locale>(locale.value as Locale);
@@ -287,7 +290,17 @@ const updateInterface = async () => {
             <div class="card-body">
               <div class="field">
                 <label for="hostname">{{ t('hostname_label') }}</label>
-                <input id="hostname" v-model="settings!.hostname" type="text" class="mono" name="hostname">
+                <input
+                  id="hostname"
+                  v-model="settings!.hostname"
+                  type="text"
+                  class="mono"
+                  name="hostname"
+                  :maxlength="HOSTNAME_MAX_LENGTH"
+                  :pattern="HOSTNAME_PATTERN"
+                  required
+                  @input="(ev) => onCustomValidation(ev, t('wrong_hostname_pattern'))"
+                />
               </div>
               <InfoRow :label="t('access_url_label')">
                 <a class="mono muted" :href="`http://${settings!.hostname}.local`" target="_blank">http://{{ settings!.hostname }}.local</a>
@@ -588,6 +601,7 @@ const updateInterface = async () => {
     "allowed_hosts_label": "Allowed names",
     "allowed_hosts_hint": "Other names the device answers to, separated by commas",
     "wrong_allowed_hosts_pattern": "Names of Latin letters, digits, hyphens and dots, separated by commas",
+    "wrong_hostname_pattern": "Use only Latin letters, numbers and hyphens",
     "serial_num": "Serial number",
     "power_title": "Power",
     "power_sub": "Supply & auxiliary output",
@@ -658,6 +672,7 @@ const updateInterface = async () => {
     "allowed_hosts_label": "Разрешённые имена",
     "allowed_hosts_hint": "Другие имена, на которые отвечает прибор, через запятую",
     "wrong_allowed_hosts_pattern": "Имена из латинских букв, цифр, дефисов и точек через запятую",
+    "wrong_hostname_pattern": "Используйте только латиницу, цифры и дефисы",
     "serial_num": "Серийный номер",
     "power_title": "Питание",
     "power_sub": "Питание и вспомогательный выход",
@@ -728,6 +743,7 @@ const updateInterface = async () => {
     "allowed_hosts_label": "Рұқсат етілген атаулар",
     "allowed_hosts_hint": "Құрылғы жауап беретін басқа атаулар, үтір арқылы",
     "wrong_allowed_hosts_pattern": "Латын әріптерінен, сандардан, дефистер мен нүктелерден тұратын атаулар, үтір арқылы",
+    "wrong_hostname_pattern": "Тек латын әріптері, сандар және дефис қолданыңыз",
     "serial_num": "Сериялық нөмір",
     "power_title": "Қуат",
     "power_sub": "Қуат және көмекші шығыс",
@@ -798,6 +814,7 @@ const updateInterface = async () => {
     "allowed_hosts_label": "Nomi consentiti",
     "allowed_hosts_hint": "Altri nomi a cui risponde il dispositivo, separati da virgole",
     "wrong_allowed_hosts_pattern": "Nomi di lettere latine, cifre, trattini e punti, separati da virgole",
+    "wrong_hostname_pattern": "Usa solo lettere latine, numeri e trattini",
     "serial_num": "Numero di serie",
     "power_title": "Alimentazione",
     "power_sub": "Alimentazione e uscita ausiliaria",
@@ -868,6 +885,7 @@ const updateInterface = async () => {
     "allowed_hosts_label": "Zulässige Namen",
     "allowed_hosts_hint": "Weitere Namen, auf die das Gerät antwortet, durch Kommas getrennt",
     "wrong_allowed_hosts_pattern": "Namen aus lateinischen Buchstaben, Ziffern, Bindestrichen und Punkten, durch Kommas getrennt",
+    "wrong_hostname_pattern": "Nur lateinische Buchstaben, Zahlen und Bindestriche verwenden",
     "serial_num": "Seriennummer",
     "power_title": "Stromversorgung",
     "power_sub": "Versorgung und Hilfsausgang",

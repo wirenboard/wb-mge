@@ -45,7 +45,7 @@ paths:
                 login:
                   type: string
                   minLength: 1
-                  maxLength: 32
+                  maxLength: 31
                   pattern: '^[a-zA-Z0-9_-]+$'
                   description: "Username, alphanumeric, underscore and hyphen"
                 pass:
@@ -1031,7 +1031,7 @@ paths:
                   hostname:
                     type: string
                     minLength: 1
-                    maxLength: 32
+                    maxLength: 31
                     pattern: '^[a-zA-Z0-9-]+$'
               example:
                 hostname: "my-device"
@@ -1638,7 +1638,7 @@ components:
           writeOnly: true
           minLength: 0
           maxLength: 63
-          pattern: '^[ -~]*$'
+          pattern: '^([ -~]{8,63})?$'
           description: >-
             WPA password, 8-63 printable ASCII characters; empty for an open access point. Never
             returned by GET /settings: see ap_pass_set and ap_pass_source. Leave it out of a POST to
@@ -1668,9 +1668,9 @@ components:
           writeOnly: true
           minLength: 0
           maxLength: 63
-          pattern: '^[ -~]*$'
+          pattern: '^([ -~]{8,63})?$'
           description: >-
-            WPA password, printable ASCII characters; empty for an open network. Never returned by
+            WPA password, 8-63 printable ASCII characters; empty for an open network. Never returned by
             GET /settings: see sta_pass_set. Leave it out of a POST to keep the stored one.
         sta_pass_set:
           type: boolean
@@ -1708,13 +1708,13 @@ components:
         hostname:
           type: string
           minLength: 1
-          maxLength: 32
+          maxLength: 31
           pattern: '^[a-zA-Z0-9-]+$'
           description: "Valid hostname, alphanumeric and hyphens only"
         login:
           type: string
           minLength: 1
-          maxLength: 32
+          maxLength: 31
           pattern: '^[a-zA-Z0-9_-]+$'
           description: |
             Username, alphanumeric, underscore and hyphen. Changing it needs current_pass, unless
@@ -1756,6 +1756,7 @@ components:
         allowed_hosts:
           type: string
           maxLength: 63
+          pattern: '^[ ,]*([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*([ ,]+[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)*[ ,]*)?$'
           default: ""
           description: >-
             Names besides its own that the device answers to, separated by commas and/or spaces:
