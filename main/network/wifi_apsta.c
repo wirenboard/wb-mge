@@ -418,6 +418,9 @@ esp_err_t wifi_init_apsta(wifi_apsta_config_t* apsta_cfg, char* netif_hostname)
     }
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    // The application keeps the Wi-Fi settings itself and applies them at every start, so the driver
+    // must not keep a copy of its own in NVS: a factory reset would leave the station password in it.
+    cfg.nvs_enable = 0;
     wifi_ctx.sta_event_group = xEventGroupCreate();
     if (wifi_ctx.sta_event_group == NULL) {
         ESP_LOGE(TAG, "Failed to create WiFi STA event group");

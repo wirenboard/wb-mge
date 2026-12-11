@@ -49,6 +49,7 @@ static void factory_reset(void)
 {
     ESP_LOGI(TAG, "Resetting all settings to factory defaults...");
     ESP_ERROR_CHECK(setting_items_set_defaults(false));
+    (void)nvs_erase_wifi_driver_config();    // logs a failure itself; the settings are reset regardless
     auth_drop_all_sessions();
 
     ESP_LOGI(TAG, "Factory reset completed! Settings will revert to defaults.");
