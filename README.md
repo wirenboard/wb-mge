@@ -620,6 +620,8 @@ Every reply forbids showing the web interface in a frame of another page
 site cannot overlay it to steal clicks. The policy also lets the page load only the device's own
 files and the firmware image from `fw-releases.wirenboard.com`; the browser must not guess another
 type than a reply names (`X-Content-Type-Options: nosniff`) and sends no `Referer` to other sites.
+The errors the web server answers by itself (an unknown address, a method an address does not
+take, a request it cannot parse) carry the same headers.
 
 ## Logging In to the Web Interface
 

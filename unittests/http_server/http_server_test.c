@@ -1087,6 +1087,29 @@ void test_http_server_refusals_carry_the_browser_security_headers(void)
     assert_browser_security_headers();
 }
 
+// What the server answers by itself, before any handler runs: an unknown URI, a method the URI does
+// not take, a request it cannot parse. Those replies carry the same headers, and the connection
+// still closes after them, as it does by default.
+void test_http_server_own_errors_carry_the_browser_security_headers(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test security headers - on the server's own 404, 405 and 400");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+
+    for (int error = 0; error < HTTPD_ERR_CODE_MAX; error++) {
+        TEST_ASSERT_NOT_NULL_MESSAGE(mock_err_handlers[error], "every error the server answers itself needs the headers");
+    }
+
+    const httpd_err_code_t errors[] = {HTTPD_404_NOT_FOUND, HTTPD_405_METHOD_NOT_ALLOWED, HTTPD_400_BAD_REQUEST};
+    for (size_t i = 0; i < (sizeof(errors) / sizeof(errors[0])); i++) {
+        mock_header_count = 0;
+        TEST_ASSERT_EQUAL_INT(ESP_FAIL, mock_simulate_httpd_error(errors[i]));
+        TEST_ASSERT_EQUAL_INT(errors[i], mock_last_send_err_code);
+        assert_browser_security_headers();
+    }
+}
+
 void test_http_server_registers_the_same_handler_once(void)
 {
     LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - restarts do not use up the handler table");
@@ -1130,6 +1153,7 @@ int main(void)
     RUN_TEST(test_http_server_host_check_reads_the_names_again_only_after_they_change);
     RUN_TEST(test_http_server_replies_carry_the_browser_security_headers);
     RUN_TEST(test_http_server_refusals_carry_the_browser_security_headers);
+    RUN_TEST(test_http_server_own_errors_carry_the_browser_security_headers);
     RUN_TEST(test_http_server_refuses_an_overlong_host);
     RUN_TEST(test_http_server_passes_the_user_ctx_of_the_handler);
     RUN_TEST(test_http_server_closes_a_websocket_upgrade_with_a_foreign_host);

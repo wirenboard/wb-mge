@@ -61,6 +61,9 @@ int mock_httpd_sess_trigger_close_call_count = 0;
 
 static httpd_req_t mock_request_object;
 
+httpd_err_handler_func_t mock_err_handlers[HTTPD_ERR_CODE_MAX];
+httpd_err_code_t mock_last_send_err_code = HTTPD_ERR_CODE_MAX;
+
 mock_uri_registry_entry_t mock_uri_registry[MAX_URI_HANDLERS];
 int mock_uri_registry_count = 0;
 
@@ -106,6 +109,9 @@ void esp_http_server_init(void)
 
     memset(mock_uri_registry, 0, sizeof(mock_uri_registry));
     mock_uri_registry_count = 0;
+
+    memset(mock_err_handlers, 0, sizeof(mock_err_handlers));
+    mock_last_send_err_code = HTTPD_ERR_CODE_MAX;
 }
 
 void mock_handlers_reset(void)
@@ -351,4 +357,55 @@ esp_err_t mock_simulate_http_request(enum http_method method, const char* uri)
     char handler_message[MESSAGE_BUFFER_SIZE];
     snprintf(handler_message, sizeof(handler_message), "No handler found for URI %s with method %s", uri, method_name);
     TEST_FAIL_MESSAGE(handler_message);
+}
+
+esp_err_t httpd_register_err_handler(httpd_handle_t handle, httpd_err_code_t error, httpd_err_handler_func_t handler)
+{
+    (void)handle;
+    if ((error < 0) || (error >= HTTPD_ERR_CODE_MAX)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    mock_err_handlers[error] = handler;
+    return ESP_OK;
+}
+
+esp_err_t httpd_resp_send_err(httpd_req_t *req, httpd_err_code_t error, const char *msg)
+{
+    const char *status = "500 Internal Server Error";
+    switch (error) {
+        case HTTPD_400_BAD_REQUEST:
+            status = "400 Bad Request";
+            break;
+        case HTTPD_404_NOT_FOUND:
+            status = "404 Not Found";
+            break;
+        case HTTPD_405_METHOD_NOT_ALLOWED:
+            status = "405 Method Not Allowed";
+            break;
+        default:
+            break;
+    }
+    mock_last_send_err_code = error;
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/html");
+    const char *body = status;
+    if (msg != NULL) {
+        body = msg;
+    }
+    return httpd_resp_send(req, body, (ssize_t)strlen(body));
+}
+
+esp_err_t mock_simulate_httpd_error(httpd_err_code_t error)
+{
+    mock_request_object = mock_create_request("/no-such-page", HTTP_GET);
+    mock_current_request = &mock_request_object;
+    if (mock_err_handlers[error] != NULL) {
+        esp_err_t ret = mock_err_handlers[error](&mock_request_object, error);
+        if (error == HTTPD_500_INTERNAL_SERVER_ERROR) {
+            ret = ESP_FAIL;
+        }
+        return ret;
+    }
+    httpd_resp_send_err(&mock_request_object, error, NULL);
+    return ESP_FAIL;
 }

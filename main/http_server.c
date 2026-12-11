@@ -242,6 +242,16 @@ static void http_server_set_security_headers(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
 }
 
+// Errors the server answers by itself before any handler runs: an unknown URI, a method the URI does
+// not take, a request it cannot parse, a timeout. The reply is the default one with the security
+// headers every other reply has, and the connection is closed after it, as it is by default.
+static esp_err_t http_server_send_own_error(httpd_req_t *req, httpd_err_code_t error)
+{
+    http_server_set_security_headers(req);
+    httpd_resp_send_err(req, error, NULL);
+    return ESP_FAIL;
+}
+
 static esp_err_t http_server_checked_handler(httpd_req_t *req)
 {
     const http_server_checked_handler_t *checked = (const http_server_checked_handler_t *)req->user_ctx;
@@ -569,6 +579,10 @@ esp_err_t http_server_init_port(uint16_t port)
     }
 
     if (httpd_start(&http_server, &httpd_current_config) == ESP_OK) {
+        for (int error = 0; error < HTTPD_ERR_CODE_MAX; error++) {
+            httpd_register_err_handler(http_server, (httpd_err_code_t)error, http_server_send_own_error);
+        }
+
         http_server_register_uri_handler(http_server, &auth_post);
         http_server_register_uri_handler(http_server, &session_get);
         http_server_register_uri_handler(http_server, &logout_post);

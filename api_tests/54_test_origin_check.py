@@ -14,6 +14,7 @@ load only the device's own files and to send no Referer to other sites.
 """
 
 import json
+import socket
 from urllib.parse import urlparse
 
 import pytest
@@ -132,15 +133,49 @@ def test_websocket_from_its_own_page_stays_open(api):
         ws.close()
 
 
+def _assert_browser_security_headers(headers):
+    csp = headers.get("Content-Security-Policy", "")
+    assert "default-src 'self'" in csp, csp
+    assert "frame-ancestors 'none'" in csp, csp
+    assert "connect-src 'self' https://fw-releases.wirenboard.com" in csp, csp
+    assert headers.get("X-Frame-Options") == "DENY"
+    assert headers.get("X-Content-Type-Options") == "nosniff"
+    assert headers.get("Referrer-Policy") == "no-referrer"
+
+
 @pytest.mark.parametrize("path", ["/", "/index.js", "/info"])
 def test_replies_carry_the_browser_security_headers(api, path):
     resp = api.session.get(f"{api.base_url}{path}", timeout=10)
 
     assert resp.status_code == 200, f"{path}: {resp.status_code}"
-    csp = resp.headers.get("Content-Security-Policy", "")
-    assert "default-src 'self'" in csp, csp
-    assert "frame-ancestors 'none'" in csp, csp
-    assert "connect-src 'self' https://fw-releases.wirenboard.com" in csp, csp
-    assert resp.headers.get("X-Frame-Options") == "DENY"
-    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
-    assert resp.headers.get("Referrer-Policy") == "no-referrer"
+    _assert_browser_security_headers(resp.headers)
+
+
+# The server answers these by itself, before any handler runs.
+@pytest.mark.parametrize("method, path, status", [
+    ("GET", "/no-such-page", 404),
+    ("DELETE", "/info", 405),
+])
+def test_errors_of_the_server_itself_carry_the_browser_security_headers(api, method, path, status):
+    resp = api.session.request(method, f"{api.base_url}{path}", timeout=10)
+
+    assert resp.status_code == status, f"{method} {path}: {resp.status_code}"
+    _assert_browser_security_headers(resp.headers)
+
+
+def test_unparsable_request_gets_the_browser_security_headers(api):
+    host = urlparse(api.base_url)
+    with socket.create_connection((host.hostname, host.port), timeout=10) as sock:
+        sock.sendall(b"NOT A REQUEST\r\n\r\n")
+        reply = b""
+        while b"\r\n\r\n" not in reply:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            reply += chunk
+
+    head = reply.split(b"\r\n\r\n", 1)[0].decode(errors="replace").split("\r\n")
+    assert head[0].startswith("HTTP/1.1 400"), head[0]
+    headers = requests.structures.CaseInsensitiveDict(
+        line.split(": ", 1) for line in head[1:] if ": " in line)
+    _assert_browser_security_headers(headers)
