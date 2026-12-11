@@ -18,4 +18,5 @@ int    cJSON_HasObjectItem(cJSON *object, const char *name);
 cJSON *cJSON_GetObjectItem(cJSON *object, const char *name);
 cJSON *cJSON_AddStringToObject(cJSON *object, const char *name, const char *value);
 cJSON *cJSON_AddBoolToObject(cJSON *object, const char *name, int boolean);
+cJSON *cJSON_AddNumberToObject(cJSON *object, const char *name, double number);
 void   cJSON_Delete(cJSON *item);

@@ -26,6 +26,7 @@ AUX_SRC += $(UNITTEST_DIR)/mocks/freertos/semphr.c
 AUX_SRC += $(UNITTEST_DIR)/call_sequence.c
 AUX_SRC += $(UNITTEST_DIR)/mocks/debug_log.c
 AUX_SRC += $(IDF_PATH)/components/esp_common/src/esp_err_to_name.c
+AUX_SRC += $(UNITTEST_DIR)/mocks/http_server_register.c
 
 # Include directories
 INC += mocks

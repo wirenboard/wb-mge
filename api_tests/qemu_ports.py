@@ -217,6 +217,7 @@ _GUEST_IO_BUS = 5570
 CACHE_MODBUS_GUEST_PORT = _GUEST_CACHE_MODBUS       # firmware cache_modbus_port setting
 TRANSPARENT_P1_GUEST_PORT = _GUEST_CACHE_MODBUS     # firmware bridge.port for transparent port 1
 GATEWAY_GUEST_PORT = _GUEST_GATEWAY                 # firmware bridge.port for the Modbus gateway
+PORT2_GUEST_PORT = _GUEST_TRANSPARENT_P2           # firmware bridge.port for RS-485 port 2
 # The firmware web_port setting for the alt-port test is published as ALT_PORT_GUEST above,
 # next to the 40_ host-port names that go with it.
 

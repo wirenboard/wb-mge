@@ -1,0 +1,69 @@
+{
+  "hostname": "mge-site",
+  "login": "admin",
+  "pass": "integrator-1",
+  "web_port": 80,
+  "io_bus": true,
+  "vout": true,
+  "cache_modbus_port": 504,
+  "cache_modbus_server_enabled": true,
+  "cache_value_timeout_s": 60,
+  "update_channel": "stable",
+  "wifi_perm_disable": false,
+  "wifi": {
+    "mode": "sta",
+    "ap_auth": "wpa2_psk",
+    "sta_auth": "wpa2_psk",
+    "ap_ssid": "WB-MGE-000003",
+    "ap_pass": "0010000003",
+    "sta_ssid": "Office",
+    "sta_pass": "office-key",
+    "ap_ip_static": "192.168.5.1",
+    "ap_mask_static": "255.255.255.0",
+    "ap_gw_static": "192.168.5.1",
+    "sta_dhcpc": true,
+    "sta_ip_static": "192.168.1.7",
+    "sta_mask_static": "255.255.255.0",
+    "sta_gw_static": "192.168.1.1"
+  },
+  "ethernet": {
+    "ip_static": "192.168.0.7",
+    "mask_static": "255.255.255.0",
+    "gw_static": "192.168.0.1",
+    "dhcpc": true
+  },
+  "rs485_1": {
+    "baudrate": 9600,
+    "stopbits": "2",
+    "parity": "none",
+    "databits": "8",
+    "term": true,
+    "fail_safe": true,
+    "tx_disabled": false,
+    "port_mode": "tcp_bridge",
+    "cache_en": false,
+    "bridge": {
+      "mode": "server",
+      "port": 502,
+      "ip": "192.168.5.2",
+      "modbus": false
+    }
+  },
+  "rs485_2": {
+    "baudrate": 9600,
+    "stopbits": "2",
+    "parity": "none",
+    "databits": "8",
+    "term": true,
+    "fail_safe": true,
+    "tx_disabled": false,
+    "port_mode": "tcp_bridge",
+    "cache_en": false,
+    "bridge": {
+      "mode": "server",
+      "port": 503,
+      "ip": "192.168.5.2",
+      "modbus": false
+    }
+  }
+}

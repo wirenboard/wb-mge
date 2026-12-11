@@ -94,3 +94,13 @@ esp_err_t tcp_server_deinit(tcp_desc_t *desc)
     mock_tcp_server_deinit_count++;
     return 0;
 }
+
+void tcp_server_set_max_connections(tcp_desc_t *desc, uint32_t max_connections)
+{
+    desc->max_connections = max_connections;
+}
+
+void tcp_server_join_pool(tcp_desc_t *desc, tcp_server_pool_t *pool)
+{
+    desc->pool = pool;
+}

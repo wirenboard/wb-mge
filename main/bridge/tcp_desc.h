@@ -46,6 +46,13 @@
  */
 #define TCP_DESC_SEND_LOCK_TIMEOUT_MS   20u
 
+// Clients several servers share: a server in a pool admits a client only while both it and the pool
+// have room. The count is changed with atomic builtins, so a pool must live in internal RAM.
+typedef struct {
+    uint32_t max_clients;
+    volatile uint32_t clients;      // admitted now, across every server of the pool
+} tcp_server_pool_t;
+
 typedef struct tcp_desc_t tcp_desc_t;
 
 typedef void (*tcp_receive_handler_t)(struct tcp_desc_t *desc, int client_sock, uint8_t *, size_t);
@@ -104,11 +111,11 @@ typedef struct tcp_desc_t {
     // at all — see receive_data() in tcp_client.c, which takes the fd as a parameter.
     //
     // Well-defined ONLY on a capped single-client server (max_connections == 1), where it
-    // is simply "the one admitted client". On an uncapped multi-client server
-    // (max_connections == 0) the field is contended between the receivers AND the
+    // is simply "the one admitted client". On a multi-client server
+    // (max_connections > 1, the Modbus servers) the field is contended between the receivers AND the
     // acceptor, which re-registers on every admit: a newly connected silent client
     // overwrites the socket of a client that is actively sending. It therefore identifies
-    // neither the last sender nor a stable peer, and no uncapped consumer reads it today
+    // neither the last sender nor a stable peer, and no multi-client consumer reads it today
     // (modbus_tcp/cache reply via the client_sock passed to their receive handler). The
     // lock makes those writes ordered; it does not give the field a meaning it lacks.
     //
@@ -118,6 +125,7 @@ typedef struct tcp_desc_t {
     int port;
     tcp_receive_handler_t receive_handler;
     tcp_close_handler_t close_handler;      // optional, may be NULL
+    tcp_server_pool_t *pool;    // NULL = none; see tcp_server_join_pool()
     uint32_t max_connections;   // 0 = unlimited. When the cap is reached the acceptor rejects new clients and keeps the ones already being served (see tcp_server_task).
     // Per-server active connection count (server mode only).
     // Updated via GCC atomic builtins (__atomic_fetch_add/sub, __ATOMIC_SEQ_CST); polled
@@ -155,14 +163,14 @@ typedef struct tcp_desc_t {
     // counter is an upper bound on closes, which is what a safety check wants.
     //
     // This counter belongs to the DESCRIPTOR, not to an individual connection, and on an
-    // uncapped server (max_connections == 0 — which is how the modbus_tcp gateway runs)
+    // multi-client server (max_connections > 1 — which is how the modbus_tcp gateway runs)
     // that distinction is visible in production. Many clients share one descriptor and one
     // counter, so ANY client DISCONNECTING invalidates the captured pairs of all the
     // others: a reply owed to a perfectly healthy master A is dropped because unrelated
     // client C happened to hang up while A's request was out on RS-485. See the note at the
     // comparison in tcp_server_send_to_captured_client().
     //
-    // So the check is deliberately conservative, and on an uncapped server it does not
+    // So the check is deliberately conservative, and on a multi-client server it does not
     // really answer "is this the same connection?" but the weaker "has no connection been
     // retired since the capture?". The price is paid in false negatives — dropped replies,
     // one Modbus retry each — and never in false positives. That direction is the point:

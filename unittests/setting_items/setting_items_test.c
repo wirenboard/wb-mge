@@ -32,6 +32,7 @@ const mock_setting_item_t expected_items[] = {
     {"login", "admin", SETTING_ITEM_TYPE_STRING},
     {"pass", "admin", SETTING_ITEM_TYPE_STRING},
     {"web_port", "80", SETTING_ITEM_TYPE_INT},
+    {"allowed_hosts", "", SETTING_ITEM_TYPE_STRING},
     {"io_bus", "true", SETTING_ITEM_TYPE_BOOL},
     {"vout", "true", SETTING_ITEM_TYPE_BOOL},
 
@@ -996,6 +997,171 @@ void test_read_wifi_pass_from_efuse_read_error(void)
     TEST_ASSERT_EQUAL_STRING_MESSAGE(ap_pass_default, buffer, "Should return MAC-based password when eFuse read fails");
 }
 
+static const char *ap_pass_source_after_first_start(const char *efuse_pass)
+{
+    mock_esp_efuse_reset();
+    if (efuse_pass != NULL) {
+        mock_esp_efuse_set_wifi_password(efuse_pass);
+    }
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_init_with_storage(&test_storage));
+    return setting_items_ap_pass_source();
+}
+
+void test_ap_pass_source_is_efuse_for_the_password_from_efuse(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: the eFuse one");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_EFUSE_STR, ap_pass_source_after_first_start("testpass1234"));
+}
+
+void test_ap_pass_source_is_mac_without_a_password_in_efuse(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: derived from the MAC");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, ap_pass_source_after_first_start(NULL));
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, ap_pass_source_after_first_start("testpas"));
+}
+
+static void restart_settings(void)
+{
+    setting_items_reset();
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_init_with_storage(&test_storage));
+}
+
+// A device that first started before its eFuse got the password stored the MAC-derived one. The next
+// start replaces it with the eFuse one.
+void test_mac_ap_pass_gives_way_to_efuse_one_programmed_later(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password: eFuse programmed after the first start");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_MAC_STR, ap_pass_source_after_first_start(NULL));
+
+    mock_esp_efuse_set_wifi_password("testpass1234");
+    restart_settings();
+
+    char buffer[SETTING_ITEM_MAX_STR_LEN] = {0};
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_AP_PASS, buffer));
+    TEST_ASSERT_EQUAL_STRING("testpass1234", buffer);
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source());
+}
+
+void test_user_ap_pass_stays_when_efuse_is_programmed_later(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password: the user's one is not replaced");
+    LOG_MESSAGE();
+
+    ap_pass_source_after_first_start(NULL);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, "my-own-pass"));
+
+    mock_esp_efuse_set_wifi_password("testpass1234");
+    restart_settings();
+
+    char buffer[SETTING_ITEM_MAX_STR_LEN] = {0};
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_AP_PASS, buffer));
+    TEST_ASSERT_EQUAL_STRING("my-own-pass", buffer);
+}
+
+void test_mac_ap_pass_stays_without_a_password_in_efuse(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password: nothing to replace it with");
+    LOG_MESSAGE();
+
+    ap_pass_source_after_first_start(NULL);
+    restart_settings();
+
+    char buffer[SETTING_ITEM_MAX_STR_LEN] = {0};
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_AP_PASS, buffer));
+    TEST_ASSERT_EQUAL_STRING(ap_pass_default, buffer);
+}
+
+void test_ap_pass_source_is_user_for_any_other_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: set by the user");
+    LOG_MESSAGE();
+
+    ap_pass_source_after_first_start("testpass1234");
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, "my-own-pass"));
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_USER_STR, setting_items_ap_pass_source());
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, ""));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(AP_PASS_SOURCE_USER_STR, setting_items_ap_pass_source(),
+                                     "an open access point has no factory password");
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, "testpass1234"));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source(),
+                                     "the eFuse password typed in again is the eFuse password");
+}
+
+// A storage read error gives the default password, and the access point starts with it too, so
+// the source is that of the default.
+void test_ap_pass_source_follows_the_default_on_a_storage_read_error(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "AP password source: storage read error");
+    LOG_MESSAGE();
+
+    ap_pass_source_after_first_start("testpass1234");
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_AP_PASS, "my-own-pass"));
+    mock_storage_read_error_code = ESP_FAIL;
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_EFUSE_STR, setting_items_ap_pass_source());
+}
+
+// The log goes to the UART, which a person with the device in hand can read.
+void test_passwords_are_hidden_in_the_log(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Log: password values are hidden");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_STRING("[HIDDEN]", setting_items_value_for_log(KEY_PASS, "admin"));
+    TEST_ASSERT_EQUAL_STRING("[HIDDEN]", setting_items_value_for_log(KEY_AP_PASS, "testpass1234"));
+    TEST_ASSERT_EQUAL_STRING("[HIDDEN]", setting_items_value_for_log(KEY_STA_PASS, "customer-key"));
+    TEST_ASSERT_EQUAL_STRING("admin", setting_items_value_for_log(KEY_LOGIN, "admin"));
+    TEST_ASSERT_EQUAL_STRING("WB-MGE-030405", setting_items_value_for_log(KEY_AP_SSID, "WB-MGE-030405"));
+}
+
+// Readers that keep a copy of a setting (the Host check) read it again only when its number moves.
+void test_generation_moves_on_a_write_of_that_setting_only(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE,
+                        "Generation: moves on a write of that setting, not on a read or another write");
+    LOG_MESSAGE();
+
+    char value[SETTING_ITEM_MAX_STR_LEN] = {0};
+    uint32_t generation = setting_items_generation(KEY_HOSTNAME);
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_HOSTNAME, value));
+    TEST_ASSERT_EQUAL_UINT32(generation, setting_items_generation(KEY_HOSTNAME));
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_LOGIN, "operator"));
+    TEST_ASSERT_EQUAL_UINT32(generation, setting_items_generation(KEY_HOSTNAME));
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_HOSTNAME, "test-host"));
+    TEST_ASSERT_NOT_EQUAL(generation, setting_items_generation(KEY_HOSTNAME));
+
+    generation = setting_items_generation(KEY_HOSTNAME);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_set_defaults(false));
+    TEST_ASSERT_NOT_EQUAL(generation, setting_items_generation(KEY_HOSTNAME));
+
+    generation = setting_items_generation(KEY_HOSTNAME);
+    mock_storage_write_error_code = ESP_FAIL;
+    TEST_ASSERT_NOT_EQUAL(ESP_OK, setting_items_save(KEY_HOSTNAME, "other-host"));
+    TEST_ASSERT_EQUAL_UINT32(generation, setting_items_generation(KEY_HOSTNAME));
+
+    TEST_ASSERT_EQUAL_UINT32(0, setting_items_generation("no-such-setting"));
+}
+
 // Test setting_items_validate function
 void test_setting_items_validate(void)
 {
@@ -1363,6 +1529,16 @@ int main(void)
     RUN_TEST(test_read_wifi_pass_from_efuse_13_symbols);
     RUN_TEST(test_read_wifi_pass_from_efuse_read_error);
 
+    RUN_TEST(test_ap_pass_source_is_efuse_for_the_password_from_efuse);
+    RUN_TEST(test_ap_pass_source_is_mac_without_a_password_in_efuse);
+    RUN_TEST(test_mac_ap_pass_gives_way_to_efuse_one_programmed_later);
+    RUN_TEST(test_user_ap_pass_stays_when_efuse_is_programmed_later);
+    RUN_TEST(test_mac_ap_pass_stays_without_a_password_in_efuse);
+    RUN_TEST(test_ap_pass_source_is_user_for_any_other_password);
+    RUN_TEST(test_ap_pass_source_follows_the_default_on_a_storage_read_error);
+
+    RUN_TEST(test_passwords_are_hidden_in_the_log);
+    RUN_TEST(test_generation_moves_on_a_write_of_that_setting_only);
     RUN_TEST(test_setting_items_validate);
     RUN_TEST(test_setting_items_set_defaults_force);
 

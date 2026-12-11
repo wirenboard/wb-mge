@@ -1,4 +1,5 @@
 #include "port_manager.h"
+#include "http_server_register.h"
 #include "bridge.h"
 #include "repeater.h"
 #include "sniffer.h"
@@ -1657,17 +1658,17 @@ static const httpd_uri_t uri_port2_cache = {
 
 esp_err_t port_manager_register_handlers(httpd_handle_t server)
 {
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port1_mode),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port1_mode),
                         TAG, "Failed to register POST /ports/1/mode");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port2_mode),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port2_mode),
                         TAG, "Failed to register POST /ports/2/mode");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port1_send),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port1_send),
                         TAG, "Failed to register POST /ports/1/send");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port2_send),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port2_send),
                         TAG, "Failed to register POST /ports/2/send");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port1_cache),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port1_cache),
                         TAG, "Failed to register POST /ports/1/cache");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port2_cache),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port2_cache),
                         TAG, "Failed to register POST /ports/2/cache");
 
     ESP_LOGI(TAG, "HTTP handlers registered");

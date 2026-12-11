@@ -1,0 +1,134 @@
+/**
+ * Integration tests for Configuration.vue - loading a settings file with passwords in it.
+ *
+ * CFG-I-001 - a file without passwords is sent at once and asks for nothing.
+ * CFG-I-002 - a file of an older firmware asks for the current password, then sends the Wi-Fi
+ *             network key and the web interface password with it, but not the access point password.
+ * CFG-I-003 - a web interface password the device would refuse is not sent, and the user is told.
+ * CFG-I-004 - cancelling the current password sends nothing.
+ * CFG-I-005 - a refused current password keeps the file loaded for another try.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mount, flushPromises } from '@vue/test-utils';
+import { ref } from 'vue';
+import { createI18n } from 'vue-i18n';
+import { messages } from '@/i18n/messages';
+
+const updateSettingsMock = vi.fn();
+const showAlertMock = vi.fn();
+
+vi.mock('@/common/settings', () => ({
+  useSettings: () => ({
+    data: ref({ login: 'admin' }),
+    updateSettings: updateSettingsMock,
+  }),
+}));
+
+vi.mock('@/common/alert', () => ({
+  useAlerts: () => ({ showAlert: showAlertMock }),
+}));
+
+const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages });
+
+const olderFile = {
+  hostname: 'mge',
+  login: 'admin',
+  pass: 'integrator-1',
+  web_port: 80,
+  wifi: { mode: 'sta', ap_ssid: 'WB-MGE', ap_pass: 'x1y2z3w4', sta_ssid: 'Office', sta_pass: 'office-key' },
+};
+
+const mountConfiguration = async () => {
+  const { default: Configuration } = await import('@/components/Configuration.vue');
+  return mount(Configuration, { props: { cmd: vi.fn() }, global: { plugins: [i18n] } });
+};
+
+const loadFile = async (wrapper: Awaited<ReturnType<typeof mountConfiguration>>, content: unknown) => {
+  const input = wrapper.find('input[type="file"]');
+  const file = new File([JSON.stringify(content)], 'settings.json', { type: 'application/json' });
+  Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
+  await input.trigger('change');
+  await vi.waitFor(() => {
+    expect(updateSettingsMock.mock.calls.length + wrapper.findAll('#import-current-password').length).toBeGreaterThan(0);
+  });
+  await flushPromises();
+};
+
+describe('Configuration.vue - loading a settings file', () => {
+  beforeEach(() => {
+    updateSettingsMock.mockReset();
+    showAlertMock.mockReset();
+  });
+
+  it('CFG-I-001: a file without passwords is sent at once', async () => {
+    const wrapper = await mountConfiguration();
+
+    await loadFile(wrapper, { hostname: 'mge', login: 'admin', wifi: { mode: 'sta', ap_pass_source: 'efuse' } });
+
+    expect(wrapper.find('#import-current-password').exists()).toBe(false);
+    expect(updateSettingsMock).toHaveBeenCalledWith({ hostname: 'mge', login: 'admin', wifi: { mode: 'sta', ap_pass_source: 'efuse' } });
+
+    wrapper.unmount();
+  });
+
+  it('CFG-I-002: an older file asks for the current password and sends the passwords it may', async () => {
+    const wrapper = await mountConfiguration();
+
+    await loadFile(wrapper, olderFile);
+    expect(updateSettingsMock).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('Current password');
+
+    await wrapper.find('#import-current-password').setValue('device-pass-1');
+    await wrapper.find('form.configuration-currentPass').trigger('submit');
+    await flushPromises();
+
+    const sent = updateSettingsMock.mock.calls.at(-1)![0];
+    expect(sent.current_pass).toBe('device-pass-1');
+    expect(sent.pass).toBe('integrator-1');
+    expect(sent.wifi.sta_pass).toBe('office-key');
+    expect(sent.wifi).not.toHaveProperty('ap_pass');
+    expect(wrapper.find('#import-current-password').exists()).toBe(false);
+
+    wrapper.unmount();
+  });
+
+  it('CFG-I-003: a web password the device would refuse is not sent, and the user is told', async () => {
+    const wrapper = await mountConfiguration();
+
+    await loadFile(wrapper, { ...olderFile, pass: 'admin' });
+
+    expect(wrapper.find('#import-current-password').exists()).toBe(false);
+    expect(updateSettingsMock.mock.calls.at(-1)![0]).not.toHaveProperty('pass');
+    expect(showAlertMock).toHaveBeenCalledWith('import_pass_skipped', expect.objectContaining({ type: 'warning' }));
+
+    wrapper.unmount();
+  });
+
+  it('CFG-I-004: cancelling the current password sends nothing', async () => {
+    const wrapper = await mountConfiguration();
+
+    await loadFile(wrapper, olderFile);
+    await wrapper.find('[data-test="import-cancel"]').trigger('click');
+
+    expect(wrapper.find('#import-current-password').exists()).toBe(false);
+    expect(updateSettingsMock).not.toHaveBeenCalled();
+
+    wrapper.unmount();
+  });
+
+  it('CFG-I-005: a refused current password keeps the file for another try', async () => {
+    const wrapper = await mountConfiguration();
+    updateSettingsMock.mockRejectedValueOnce(new Error('Current password is wrong'));
+
+    await loadFile(wrapper, olderFile);
+    await wrapper.find('#import-current-password').setValue('wrong-pass');
+    await wrapper.find('form.configuration-currentPass').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.find('#import-current-password').exists()).toBe(true);
+    expect(updateSettingsMock).toHaveBeenCalledTimes(1);
+
+    wrapper.unmount();
+  });
+});

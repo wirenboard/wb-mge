@@ -2,12 +2,16 @@
 
 #include <esp_err.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #define SETTING_ITEM_MAX_STR_LEN            64          // WPA2 passwords can be up to 63 characters + null terminator
 
 // Keys for storing settings
 #define KEY_HOSTNAME                "hostname"
 #define KEY_WEB_PORT                "web_port"
+// Names besides its own that the web server answers to (main/host_check.h), separated by commas
+// and/or spaces.
+#define KEY_ALLOWED_HOSTS           "allowed_hosts"
 #define KEY_LOGIN                   "login"
 #define KEY_PASS                    "pass"
 
@@ -72,6 +76,11 @@
 #define WIFI_AUTH_OPEN_STR          "open"
 #define WIFI_AUTH_WPA2_PSK_STR      "wpa2_psk"
 #define WIFI_AUTH_WPA3_PSK_STR      "wpa3_psk"
+
+// Where the stored access point password comes from
+#define AP_PASS_SOURCE_EFUSE_STR    "efuse"     // the factory one from eFuse, printed on the label
+#define AP_PASS_SOURCE_MAC_STR      "mac"       // the one derived from the MAC on devices without it
+#define AP_PASS_SOURCE_USER_STR     "user"      // any other, the empty one of an open network too
 
 // UART stop bits
 #define UART_STOP_BITS_1_STR        "1"
@@ -168,6 +177,18 @@ const char *setting_items_get_default_value(const char *key);
 // Type introspection functions
 setting_item_type_t setting_items_get_type(const char *key);
 const char *setting_items_type_to_string(setting_item_type_t type);
+
+// Where the access point password in use comes from: one of AP_PASS_SOURCE_*_STR, or NULL before
+// setting_items_init(). The production test checks with it that a device uses the password from eFuse.
+const char *setting_items_ap_pass_source(void);
+
+// The value to write to the log for this setting: "[HIDDEN]" for a password, the value itself otherwise.
+const char *setting_items_value_for_log(const char *key, const char *value);
+
+// Moves after every write of this setting to the storage and never on a read; 0 for an unknown key. A
+// reader that keeps a copy of a setting, because reading the storage is slow, reads it again only once
+// this number has moved.
+uint32_t setting_items_generation(const char *key);
 
 // Validate a setting value without writing to NVS.
 // Returns ESP_OK if valid (or no validator), ESP_ERR_INVALID_ARG if validation fails,

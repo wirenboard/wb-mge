@@ -103,12 +103,11 @@ def test_session_management(api):
     """Session management test"""
     response = api.get_session()
     assert response.status_code == 200
-    # Handler must send Content-Length: 0 with no body
-    assert response.content == b"", (
-        f"GET /session body must be empty (Content-Length: 0), "
-        f"got {len(response.content)} byte(s): {response.content[:50]!r}"
+    # The web interface reads here, after a page reload, whether the factory password is still set.
+    assert response.json() == {"password_change_required": True}, (
+        f"GET /session must report the factory password, got {response.content[:80]!r}"
     )
-    print("✓ Session status check works, body is empty")
+    print("✓ Session status check works and reports the factory password")
 
     response = api.logout()
     assert response.status_code == 200
@@ -132,11 +131,9 @@ def test_password_change_flow(api):
     assert response.status_code == 200
     settings = response.json()
     original_login = settings.get("login", "admin")
-    original_password = settings.get("pass", "admin")
-
+    # GET /settings never carries the password; the suite runs with the factory one.
+    original_password = WBMGEAPI.DEFAULT_PASSWORD
     new_password = "NewTestPass123"
-    if new_password == original_password:
-        new_password = "AnotherPass456"
 
     try:
         response = api.update_settings({"pass": new_password})
@@ -146,10 +143,8 @@ def test_password_change_flow(api):
 
         response = api.get_settings()
         assert response.status_code == 200
-        stored = response.json().get("pass", "")
-        assert stored == new_password, \
-            f"New password not stored: expected '{new_password}', got '{stored}'"
-        print("✓ New password reflected in GET /settings")
+        assert "pass" not in response.json(), "GET /settings must not return the password"
+        print("✓ New password not returned by GET /settings")
 
         response = api.logout()
         assert response.status_code == 200
@@ -169,11 +164,57 @@ def test_password_change_flow(api):
         print("✓ New password accepted for re-authentication")
 
     finally:
+        # The factory password is too short to be set again, so the way back to it is the factory
+        # reset of the settings; every other setting is then put back as it was.
         try:
-            response = api.update_settings({"pass": original_password})
-            if response.status_code != 200:
-                api.auth(original_login, new_password)
-                api.update_settings({"pass": original_password})
+            response = api.execute_command("set_default_settings")
+            assert response.status_code == 200, f"set_default_settings: {response.status_code}"
+            response = api.update_settings(settings)
+            assert response.json().get("success") == True, f"settings not put back: {response.text}"
             print(f"✓ Original password restored")
         except Exception as exc:
             raise AssertionError(f"Failed to restore password: {exc}")
+
+
+# Must match AUTH_LOGIN_MAX_BODY_LEN in main/auth.h.
+AUTH_LOGIN_MAX_BODY_LEN = 256
+# Nesting depth that overflowed the 6 KB httpd task stack in the recursive JSON parser when the
+# parser was left at its stock limit of 1000 levels (depth 50 still parsed fine on hardware).
+DEEP_JSON_NESTING = 100
+
+
+def test_login_rejects_deeply_nested_json(api):
+    """POST /auth must answer deeply nested JSON with 400 and keep serving requests afterwards"""
+    body = (
+        f'{{"login":"{WBMGEAPI.DEFAULT_LOGIN}","pass":"{WBMGEAPI.DEFAULT_PASSWORD}",'
+        f'"extra":{"[" * DEEP_JSON_NESTING}{"]" * DEEP_JSON_NESTING}}}'
+    )
+    # Stay under the body size limit, so the request reaches the JSON parser at all.
+    assert len(body) <= AUTH_LOGIN_MAX_BODY_LEN
+
+    fresh_session = requests.Session()
+    response = fresh_session.post(f"{api.base_url}/auth", data=body,
+                                  headers={"Content-Type": "application/json"}, timeout=30)
+    assert response.status_code == 400, \
+        f"Login JSON nested {DEEP_JSON_NESTING} levels deep must be rejected, got {response.status_code}"
+    print(f"✓ Login JSON nested {DEEP_JSON_NESTING} levels deep is rejected with 400")
+
+    response = fresh_session.get(f"{api.base_url}/hostname", timeout=30)
+    assert response.status_code == 200, f"Server must keep running, GET /hostname returned {response.status_code}"
+    print("✓ Server keeps serving requests after the deeply nested login JSON")
+
+
+def test_login_rejects_a_body_over_the_size_limit(api):
+    """POST /auth must refuse a body over AUTH_LOGIN_MAX_BODY_LEN even when the credentials are right"""
+    prefix = f'{{"login":"{WBMGEAPI.DEFAULT_LOGIN}","pass":"{WBMGEAPI.DEFAULT_PASSWORD}","pad":"'
+    suffix = '"}'
+    body = prefix + "x" * (AUTH_LOGIN_MAX_BODY_LEN + 1 - len(prefix) - len(suffix)) + suffix
+    assert len(body) == AUTH_LOGIN_MAX_BODY_LEN + 1
+
+    fresh_session = requests.Session()
+    response = fresh_session.post(f"{api.base_url}/auth", data=body,
+                                  headers={"Content-Type": "application/json"}, timeout=30)
+    assert response.status_code == 400, \
+        f"A {len(body)}-byte login body must be refused, got {response.status_code}: {response.text[:200]}"
+    assert "session_id" not in fresh_session.cookies, "No session may be opened for an oversized body"
+    print(f"✓ A {len(body)}-byte login body is refused with 400")

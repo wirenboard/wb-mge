@@ -38,6 +38,8 @@ esp_err_t tcp_server_init(int port, tcp_receive_handler_t handler, tcp_desc_t **
     mock_tcp_server_last_port = port;
     mock_desc.port           = port;
     mock_desc.close_handler  = NULL;
+    mock_desc.max_connections = 0;
+    mock_desc.pool = NULL;
     if (desc_out != NULL) {
         *desc_out = &mock_desc;
     }
@@ -67,4 +69,28 @@ void mock_tcp_server_reset(void)
     mock_tcp_server_init_called   = 0;
     mock_tcp_server_deinit_called = 0;
     mock_tcp_server_last_port     = 0;
+}
+
+void tcp_server_set_max_connections(tcp_desc_t *desc, uint32_t max_connections)
+{
+    desc->max_connections = max_connections;
+}
+
+tcp_desc_t *mock_tcp_server_desc(void)
+{
+    return &mock_desc;
+}
+
+void tcp_server_join_pool(tcp_desc_t *desc, tcp_server_pool_t *pool)
+{
+    desc->pool = pool;
+}
+
+/* The pool the gateway ports share with the cache server lives in modbus_tcp.c, which this suite
+ * does not link. */
+static tcp_server_pool_t mock_client_pool = {.max_clients = 10, .clients = 0};
+
+tcp_server_pool_t *modbus_tcp_client_pool(void)
+{
+    return &mock_client_pool;
 }

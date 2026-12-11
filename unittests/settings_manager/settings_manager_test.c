@@ -3,6 +3,7 @@
 
 #include "settings_manager.h"
 #include "setting_items.h"
+#include "auth.h"
 
 #include "cJSON.h"
 #include "nvs.h"
@@ -18,6 +19,17 @@ extern esp_err_t mock_setting_items_validate_error;
 extern int       mock_setting_items_save_call_count;
 void             mock_setting_items_reset(void);
 
+extern int       mock_auth_drop_other_sessions_called;
+extern const char *mock_setting_items_ap_pass_source;
+extern auth_current_pass_result_t mock_auth_check_current_password_result;
+extern uint32_t  mock_auth_check_current_password_wait;
+extern int       mock_auth_check_current_password_called;
+extern char      mock_auth_check_current_password_last[64];
+extern bool      mock_auth_check_current_password_last_was_null;
+void             mock_json_utils_set_request(cJSON *request);
+const char      *mock_json_utils_last_response_error(void);
+int              mock_json_utils_last_response_retry_after(void);
+
 extern int       mock_settings_update_call_count;
 // What settings_update_with_status() reports back as the result of the synchronous runtime
 // cache-overlay apply; ESP_OK unless a test asks for a failure.
@@ -32,6 +44,12 @@ static void reset_all(void)
 {
     mock_setting_items_reset();
     mock_settings_update_reset();
+    mock_auth_drop_other_sessions_called = 0;
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_OK;
+    mock_auth_check_current_password_wait = 0;
+    mock_auth_check_current_password_called = 0;
+    mock_auth_check_current_password_last[0] = '\0';
+    mock_auth_check_current_password_last_was_null = false;
 }
 
 // Build a minimal valid request JSON containing a single top-level string field.
@@ -1320,6 +1338,383 @@ void test_port_mode_collision_out_of_range_index_ok(void)
 // Test runner
 // -------------------------------------------------------------------
 
+// ===================================================================
+// Web interface credentials
+// ===================================================================
+
+static char *read_setting(const char *key)
+{
+    static char value[SETTING_ITEM_MAX_STR_LEN];
+    memset(value, 0, sizeof(value));
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_read(key, value));
+    return value;
+}
+
+// The System page sends the password with every save of its form. A device whose password was set
+// before the length rule must still be able to save the port or the login with it.
+void test_unchanged_password_is_neither_revalidated_nor_rewritten(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "An unchanged password is let through as it is");
+    LOG_MESSAGE();
+
+    mock_setting_items_validate_error = ESP_ERR_INVALID_ARG;   // a value the rules would refuse
+    cJSON *req = make_request_string("pass", "admin");          // == the stored password
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE_MESSAGE(response_success(resp), "resending the stored password must not fail the request");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_setting_items_save_call_count, "nothing changed, nothing is written");
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+void test_changed_password_is_validated(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A new password goes through the validator");
+    LOG_MESSAGE();
+
+    mock_setting_items_validate_error = ESP_ERR_INVALID_ARG;
+    cJSON *req = make_request_string("pass", "short");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_FALSE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+void test_new_password_equal_to_the_login_is_rejected(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The password may not repeat the login");
+    LOG_MESSAGE();
+
+    cJSON *req = cJSON_CreateObject();
+    cJSON_AddStringToObject(req, "login", "operator1");
+    cJSON_AddStringToObject(req, "pass", "operator1");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_FALSE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("Password must differ from the login", response_error(resp));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("admin", read_setting(KEY_LOGIN), "nothing may be written");
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+void test_new_login_equal_to_the_stored_password_is_rejected(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The login may not become the password either");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "secret123"));
+    cJSON *req = make_request_string("login", "secret123");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_FALSE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("Password must differ from the login", response_error(resp));
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_LOGIN));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+// Putting the login back to "admin" while the password is still the factory "admin" returns to the
+// factory pair, which the web interface makes the user replace anyway; refusing it would strand a
+// device on a login nobody remembers.
+void test_login_back_to_admin_with_the_factory_password_is_accepted(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The login can go back to admin while the password is the factory one");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_LOGIN, "operator1"));
+    cJSON *req = make_request_string("login", "admin");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE_MESSAGE(response_success(resp), response_error(resp));
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_LOGIN));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+// admin/admin itself repeats the login. That pair is the factory one and the web interface makes
+// the user replace it, so it must not also block the rest of the System page form.
+void test_unchanged_credentials_equal_to_each_other_do_not_block_other_settings(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "admin/admin resent with a new port is accepted");
+    LOG_MESSAGE();
+
+    cJSON *req = cJSON_CreateObject();
+    cJSON_AddStringToObject(req, "login", "admin");
+    cJSON_AddStringToObject(req, "pass", "admin");
+    cJSON_AddNumberToObject(req, "web_port", 8080);
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("8080", read_setting(KEY_WEB_PORT));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+void test_new_password_different_from_the_login_is_saved(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A proper new password is saved");
+    LOG_MESSAGE();
+
+    cJSON *req = make_request_string("pass", "operator12");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+// POST /settings through the handler: whoever else held a session no longer knows the credentials.
+static void post_settings(const char *body)
+{
+    httpd_req_t req = {0};
+    mock_json_utils_set_request(cJSON_Parse(body));
+    TEST_ASSERT_EQUAL(ESP_OK, settings_post_handler(&req));
+}
+
+void test_post_changing_the_password_drops_the_other_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A new password ends every other session");
+    LOG_MESSAGE();
+
+    post_settings("{\"pass\": \"operator12\"}");
+
+    TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_changing_the_login_drops_the_other_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A new login ends every other session");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"operator\"}");
+
+    TEST_ASSERT_EQUAL_STRING("operator", read_setting(KEY_LOGIN));
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_resending_the_stored_credentials_keeps_the_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The System page form resends the credentials: nobody is logged out");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"admin\", \"pass\": \"admin\", \"web_port\": 8080}");
+
+    TEST_ASSERT_EQUAL_STRING("8080", read_setting(KEY_WEB_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_refused_credentials_change_keeps_the_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A refused change changed nothing: nobody is logged out");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"operator1\", \"pass\": \"operator1\"}");
+
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_LOGIN));
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_other_settings_keep_the_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Settings other than the credentials log nobody out");
+    LOG_MESSAGE();
+
+    post_settings("{\"hostname\": \"my-device\"}");
+
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+}
+
+// ===================================================================
+// Secrets
+// ===================================================================
+
+void test_get_settings_never_returns_the_passwords(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: no web password, no Wi-Fi keys");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "operator12"));
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_STA_PASS, "customer-wifi-key"));
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_AP_PASS, "access-point-key"));
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    TEST_ASSERT_FALSE_MESSAGE(cJSON_HasObjectItem(resp, "pass"), "the web password must not be returned");
+    TEST_ASSERT_TRUE_MESSAGE(cJSON_HasObjectItem(resp, "login"), "the login is not a secret");
+    cJSON *wifi = cJSON_GetObjectItem(resp, "wifi");
+    TEST_ASSERT_NOT_NULL(wifi);
+    TEST_ASSERT_FALSE_MESSAGE(cJSON_HasObjectItem(wifi, "sta_pass"), "the Wi-Fi key must not be returned");
+    TEST_ASSERT_TRUE_MESSAGE(cJSON_IsTrue(cJSON_GetObjectItem(wifi, "sta_pass_set")),
+                             "the client is told that a key is set");
+    TEST_ASSERT_TRUE_MESSAGE(cJSON_HasObjectItem(wifi, "sta_ssid"), "the network name is not a secret");
+    TEST_ASSERT_FALSE_MESSAGE(cJSON_HasObjectItem(wifi, "ap_pass"), "the AP key must not be returned");
+    TEST_ASSERT_TRUE_MESSAGE(cJSON_IsTrue(cJSON_GetObjectItem(wifi, "ap_pass_set")),
+                             "the client is told that an AP key is set");
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(AP_PASS_SOURCE_EFUSE_STR,
+                                     cJSON_GetStringValue(cJSON_GetObjectItem(wifi, "ap_pass_source")),
+                                     "the client is told where the AP key comes from");
+
+    char *text = cJSON_PrintUnformatted(resp);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "operator12"), "the password must appear nowhere");
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "customer-wifi-key"), "the key must appear nowhere");
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "access-point-key"), "the AP key must appear nowhere");
+    cJSON_free(text);
+    cJSON_Delete(resp);
+}
+
+void test_get_settings_reports_an_unset_wifi_key(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: sta_pass_set is false for no key");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_STA_PASS, ""));
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    cJSON *flag = cJSON_GetObjectItem(cJSON_GetObjectItem(resp, "wifi"), "sta_pass_set");
+    TEST_ASSERT_TRUE(cJSON_IsBool(flag));
+    TEST_ASSERT_TRUE(cJSON_IsFalse(flag));
+    cJSON_Delete(resp);
+}
+
+void test_get_settings_reports_an_open_access_point(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: ap_pass_set is false for an open AP");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_AP_PASS, ""));
+    mock_setting_items_ap_pass_source = AP_PASS_SOURCE_USER_STR;
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    cJSON *wifi = cJSON_GetObjectItem(resp, "wifi");
+    TEST_ASSERT_TRUE(cJSON_IsFalse(cJSON_GetObjectItem(wifi, "ap_pass_set")));
+    TEST_ASSERT_EQUAL_STRING(AP_PASS_SOURCE_USER_STR, cJSON_GetStringValue(cJSON_GetObjectItem(wifi, "ap_pass_source")));
+    cJSON_Delete(resp);
+}
+
+// The production test relies on the source to tell a device with the eFuse password from one
+// without: a source that cannot be read is left out, as any unreadable setting, never guessed.
+void test_get_settings_leaves_out_an_unreadable_ap_key_source(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: an unreadable AP key source is left out");
+    LOG_MESSAGE();
+
+    mock_setting_items_ap_pass_source = NULL;
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    cJSON *wifi = cJSON_GetObjectItem(resp, "wifi");
+    TEST_ASSERT_FALSE(cJSON_HasObjectItem(wifi, "ap_pass_source"));
+    TEST_ASSERT_FALSE(cJSON_HasObjectItem(wifi, "ap_pass"));
+    cJSON_Delete(resp);
+}
+
+void test_post_credentials_change_passes_the_current_password_on(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The current password of the request is what auth checks");
+    LOG_MESSAGE();
+
+    post_settings("{\"pass\": \"operator12\", \"current_pass\": \"admin\"}");
+
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_check_current_password_called);
+    TEST_ASSERT_EQUAL_STRING("admin", mock_auth_check_current_password_last);
+    TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
+}
+
+void test_post_credentials_change_without_the_current_password_asks_for_it(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "No current_pass in the request: auth is told so");
+    LOG_MESSAGE();
+
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WRONG;
+    post_settings("{\"login\": \"operator\"}");
+
+    TEST_ASSERT_TRUE(mock_auth_check_current_password_last_was_null);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("admin", read_setting(KEY_LOGIN), "nothing may be written");
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+}
+
+void test_post_credentials_change_with_a_wrong_current_password_is_refused(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A wrong current password changes nothing");
+    LOG_MESSAGE();
+
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WRONG;
+    post_settings("{\"pass\": \"operator12\", \"current_pass\": \"guess\", \"hostname\": \"other\"}");
+
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("WB-MGE", read_setting(KEY_HOSTNAME), "the rest of the request is refused too");
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+    TEST_ASSERT_EQUAL_STRING("Current password is wrong", mock_json_utils_last_response_error());
+}
+
+void test_post_credentials_change_while_the_client_waits_says_how_long(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A client that has to wait is told for how long");
+    LOG_MESSAGE();
+
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WAIT;
+    mock_auth_check_current_password_wait = 8;
+    post_settings("{\"pass\": \"operator12\", \"current_pass\": \"admin\"}");
+
+    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_STRING("Too many failed login attempts", mock_json_utils_last_response_error());
+    TEST_ASSERT_EQUAL_INT(8, mock_json_utils_last_response_retry_after());
+}
+
+void test_post_other_settings_need_no_current_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Settings other than the credentials need no password");
+    LOG_MESSAGE();
+
+    mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WRONG;
+    post_settings("{\"hostname\": \"my-device\", \"login\": \"admin\"}");
+
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_check_current_password_called);
+    TEST_ASSERT_EQUAL_STRING("my-device", read_setting(KEY_HOSTNAME));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1380,6 +1775,30 @@ int main(void)
     RUN_TEST(test_port_mode_collision_non_tcp_bridge_modes_never_collide);
     RUN_TEST(test_port_mode_collision_port2_onto_web_port_rejected);
     RUN_TEST(test_port_mode_collision_out_of_range_index_ok);
+
+    RUN_TEST(test_unchanged_password_is_neither_revalidated_nor_rewritten);
+    RUN_TEST(test_changed_password_is_validated);
+    RUN_TEST(test_new_password_equal_to_the_login_is_rejected);
+    RUN_TEST(test_new_login_equal_to_the_stored_password_is_rejected);
+    RUN_TEST(test_login_back_to_admin_with_the_factory_password_is_accepted);
+    RUN_TEST(test_unchanged_credentials_equal_to_each_other_do_not_block_other_settings);
+    RUN_TEST(test_new_password_different_from_the_login_is_saved);
+
+    RUN_TEST(test_post_changing_the_password_drops_the_other_sessions);
+    RUN_TEST(test_post_changing_the_login_drops_the_other_sessions);
+    RUN_TEST(test_post_resending_the_stored_credentials_keeps_the_sessions);
+    RUN_TEST(test_post_refused_credentials_change_keeps_the_sessions);
+    RUN_TEST(test_post_other_settings_keep_the_sessions);
+
+    RUN_TEST(test_get_settings_never_returns_the_passwords);
+    RUN_TEST(test_get_settings_reports_an_unset_wifi_key);
+    RUN_TEST(test_get_settings_reports_an_open_access_point);
+    RUN_TEST(test_get_settings_leaves_out_an_unreadable_ap_key_source);
+    RUN_TEST(test_post_credentials_change_passes_the_current_password_on);
+    RUN_TEST(test_post_credentials_change_without_the_current_password_asks_for_it);
+    RUN_TEST(test_post_credentials_change_with_a_wrong_current_password_is_refused);
+    RUN_TEST(test_post_credentials_change_while_the_client_waits_says_how_long);
+    RUN_TEST(test_post_other_settings_need_no_current_password);
 
     return UNITY_END();
 }

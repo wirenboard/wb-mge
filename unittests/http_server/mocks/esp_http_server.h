@@ -79,6 +79,7 @@ typedef struct httpd_uri {
     enum http_method  method;
     esp_err_t (*handler)(httpd_req_t *r);
     void *user_ctx;
+    bool is_websocket;
 } httpd_uri_t;
 
 struct httpd_req {
@@ -163,18 +164,25 @@ extern httpd_req_t* mock_current_request;
 // individually instead of only inspecting the last header written.
 #define MOCK_MAX_HEADERS    16
 extern char mock_header_fields[MOCK_MAX_HEADERS][128];
-extern char mock_header_values[MOCK_MAX_HEADERS][128];
+extern char mock_header_values[MOCK_MAX_HEADERS][256];
 extern int  mock_header_count;
 
 // Response status set via httpd_resp_set_status (defaults to "200 OK").
 extern char mock_last_status[64];
 
-// Request header injection for httpd_req_get_hdr_value_str. When
-// mock_request_header_set is true, the mock returns mock_request_header_value
-// for any requested header name; otherwise it reports the header as absent.
-extern bool mock_request_header_set;
-extern char mock_request_header_value[128];
-void mock_set_request_header(const char* value);
+// Request headers seen by httpd_req_get_hdr_value_str/_len, matched by name regardless of case.
+// A NULL value removes the header; mock_httpd_reset() removes them all.
+#define MOCK_MAX_REQUEST_HEADERS 4
+void mock_set_request_header(const char *field, const char *value);
+
+// Copy of the body of the last httpd_resp_send(): the buffer itself may be gone by the time a
+// test looks at it.
+extern char mock_last_send_body[1024];
+
+extern int mock_httpd_sess_trigger_close_call_count;
+size_t httpd_req_get_hdr_value_len(httpd_req_t *r, const char *field);
+esp_err_t httpd_sess_trigger_close(httpd_handle_t handle, int sockfd);
+int httpd_req_to_sockfd(httpd_req_t *r);
 
 typedef struct {
     char uri[HTTPD_MAX_URI_LEN];
@@ -200,4 +208,33 @@ esp_err_t httpd_resp_set_type(httpd_req_t *r, const char *type);
 esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *field, const char *value);
 esp_err_t httpd_resp_send(httpd_req_t *r, const char *buf, ssize_t buf_len);
 esp_err_t httpd_resp_set_status(httpd_req_t *r, const char *status);
+
+// The errors httpd answers by itself, in the order of esp_http_server.h.
+typedef enum {
+    HTTPD_500_INTERNAL_SERVER_ERROR = 0,
+    HTTPD_501_METHOD_NOT_IMPLEMENTED,
+    HTTPD_505_VERSION_NOT_SUPPORTED,
+    HTTPD_400_BAD_REQUEST,
+    HTTPD_401_UNAUTHORIZED,
+    HTTPD_403_FORBIDDEN,
+    HTTPD_404_NOT_FOUND,
+    HTTPD_405_METHOD_NOT_ALLOWED,
+    HTTPD_408_REQ_TIMEOUT,
+    HTTPD_411_LENGTH_REQUIRED,
+    HTTPD_414_URI_TOO_LONG,
+    HTTPD_431_REQ_HDR_FIELDS_TOO_LARGE,
+    HTTPD_ERR_CODE_MAX
+} httpd_err_code_t;
+
+typedef esp_err_t (*httpd_err_handler_func_t)(httpd_req_t *req, httpd_err_code_t error);
+esp_err_t httpd_register_err_handler(httpd_handle_t handle, httpd_err_code_t error, httpd_err_handler_func_t handler);
+esp_err_t httpd_resp_send_err(httpd_req_t *req, httpd_err_code_t error, const char *msg);
+
+extern httpd_err_handler_func_t mock_err_handlers[HTTPD_ERR_CODE_MAX];
+// The code of the last httpd_resp_send_err(), HTTPD_ERR_CODE_MAX if there was none.
+extern httpd_err_code_t mock_last_send_err_code;
+// What httpd does when it meets one of its own errors before any handler runs: the registered
+// error handler if there is one, else its default reply. Returns what httpd would act on:
+// ESP_FAIL closes the connection.
+esp_err_t mock_simulate_httpd_error(httpd_err_code_t error);
 esp_err_t httpd_req_get_hdr_value_str(httpd_req_t *r, const char *field, char *val, size_t val_size);

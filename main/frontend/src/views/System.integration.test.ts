@@ -1,6 +1,6 @@
 /**
- * Integration tests for the firmware card on System.vue — the channel selector, the update row and
- * its status line. The channel-release composable is the real one; fw-releases (fetch) and the
+ * Integration tests for System.vue: the firmware card — the channel selector, the update row and
+ * its status line — and the allowed names of the device name card. The channel-release composable is the real one; fw-releases (fetch) and the
  * device (api) are stubbed.
  *
  * SYS-I-001 — the offer comes from the manifest channel, not from latest.txt: exactly one fetch,
@@ -32,6 +32,14 @@
  *              download is not cancelled by the unmount, the returning page starts no second one and
  *              offers no update button, and the operation finishes on its own — leaving no timer of
  *              its own behind and no unhandled rejection.
+ * SYS-I-015 — the device name card shows the allowed names; the field's pattern accepts what the
+ *              firmware's validator accepts and refuses URLs, ports, underscores and empty labels.
+ * SYS-I-016 — saving the device name card sends the allowed names together with the hostname.
+ * SYS-I-019 — the hostname field is required, as long and with the characters the firmware's
+ *              validator accepts, and explains a wrong name as soon as it is typed.
+ * SYS-I-017 — the password field starts empty (the device never sends the password); typing a new
+ *              one asks for the current password and sends both.
+ * SYS-I-018 — saving only the port sends neither password and asks for none.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -76,8 +84,8 @@ const makeSettings = (): Partial<Settings> => ({
   update_channel: 'stable',
   hostname: 'wb-mge',
   login: 'admin',
-  pass: '',
   web_port: 80,
+  allowed_hosts: 'mge.lab.example',
   vout: true,
   rs485_1: makeRs(),
   rs485_2: makeRs(),
@@ -87,6 +95,7 @@ const infoRef = ref<Partial<Info>>(makeInfo('1.0.0'));
 const settingsRef = ref<Partial<Settings>>(makeSettings());
 const savedSettingsRef = ref<Partial<Settings>>(makeSettings());
 const updateSettingsMock = vi.fn();
+const isChangedMock = vi.fn<(fields: string[]) => boolean>(() => false);
 const partialRefreshMock = vi.fn();
 const showAlertMock = vi.fn();
 
@@ -105,7 +114,7 @@ vi.mock('@/common/settings', () => ({
   useSettings: () => ({
     data: settingsRef,
     initData: savedSettingsRef,
-    isChanged: () => false,
+    isChanged: (fields: string[]) => isChangedMock(fields),
     isLoading: ref(false),
     partialRefresh: partialRefreshMock,
     updateSettings: updateSettingsMock,
@@ -229,6 +238,7 @@ beforeEach(() => {
   settingsRef.value = makeSettings();
   savedSettingsRef.value = makeSettings();
   updateSettingsMock.mockReset().mockResolvedValue(undefined);
+  isChangedMock.mockReset().mockImplementation(() => false);
   partialRefreshMock.mockReset().mockResolvedValue(undefined);
   showAlertMock.mockReset();
   vi.mocked(api).mockReset().mockResolvedValue({});
@@ -570,5 +580,109 @@ describe('System.vue — firmware channels', () => {
     warnSpy.mockRestore();
     errorSpy.mockRestore();
     back.unmount();
+  });
+});
+
+describe('System.vue — allowed names', () => {
+  it('SYS-I-015: the device name card shows the allowed names with a pattern the firmware accepts', async () => {
+    stubManifest(manifest);
+    const wrapper = await mountSystem();
+
+    const input = wrapper.find('#allowed_hosts');
+    expect(input.exists()).toBe(true);
+    expect((input.element as HTMLInputElement).value).toBe('mge.lab.example');
+    expect(input.attributes('maxlength')).toBe('63');
+    const pattern = new RegExp(`^(?:${input.attributes('pattern')})$`, 'v');
+    for (const value of ['', 'mge', 'mge.lab.example', 'a.example, b-1.example', ' a.example,b.example ']) {
+      expect(pattern.test(value), value).toBe(true);
+    }
+    for (const value of ['bad name!', 'mge..example', '-mge.example', 'mge-.example', 'mge.example.',
+      'mge_1.example', 'http://mge.example', 'mge.example:8080', '[::1]']) {
+      expect(pattern.test(value), value).toBe(false);
+    }
+    expect(wrapper.text()).toContain('Allowed names');
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-019: the hostname field takes what the firmware accepts and explains the rest', async () => {
+    stubManifest(manifest);
+    const wrapper = await mountSystem();
+
+    const input = wrapper.find('#hostname');
+    expect(input.attributes('maxlength')).toBe('31');
+    expect(input.attributes('required')).toBeDefined();
+    const pattern = new RegExp(`^(?:${input.attributes('pattern')})$`, 'v');
+    for (const value of ['mge', 'WB-MGE-1', 'a'.repeat(31)]) {
+      expect(pattern.test(value), value).toBe(true);
+    }
+    for (const value of ['mge.lab', 'mge_1', 'mge 1', 'мге']) {
+      expect(pattern.test(value), value).toBe(false);
+    }
+
+    const element = input.element as HTMLInputElement;
+    element.value = 'mge.lab';
+    await input.trigger('input');
+    expect(element.validationMessage).toBe('Use only Latin letters, numbers and hyphens');
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-017: a new password needs the current one, and both are sent', async () => {
+    stubManifest(manifest);
+    const wrapper = await mountSystem();
+
+    const password = wrapper.find('#new-password').element as HTMLInputElement;
+    expect(password.value).toBe('');
+    expect(password.required).toBe(false);
+    expect(wrapper.find('#current-password').exists()).toBe(false);
+
+    await wrapper.find('#new-password').setValue('operator12');
+    expect(wrapper.find('#current-password').exists()).toBe(true);
+    expect((wrapper.find('#current-password').element as HTMLInputElement).required).toBe(true);
+
+    await wrapper.find('#current-password').setValue('old-password');
+    await wrapper.find('#new-password').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+
+    expect(updateSettingsMock).toHaveBeenCalledWith({
+      login: 'admin',
+      web_port: 80,
+      pass: 'operator12',
+      current_pass: 'old-password',
+    });
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-018: saving only the port sends no password', async () => {
+    stubManifest(manifest);
+    settingsRef.value = { ...makeSettings(), web_port: 8080 };
+    isChangedMock.mockImplementation((fields: string[]) => fields.includes('web_port'));
+    const wrapper = await mountSystem();
+
+    expect(wrapper.find('#current-password').exists()).toBe(false);
+    await wrapper.find('#new-password').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+
+    expect(updateSettingsMock).toHaveBeenCalledWith({ login: 'admin', web_port: 8080 });
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-016: saving the device name card sends the allowed names along with the hostname', async () => {
+    stubManifest(manifest);
+    const wrapper = await mountSystem();
+
+    await wrapper.find('#allowed_hosts').setValue('mge.lab.example, other.example');
+    await wrapper.find('#hostname').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+
+    expect(updateSettingsMock).toHaveBeenCalledWith({
+      hostname: 'wb-mge',
+      allowed_hosts: 'mge.lab.example, other.example',
+    });
+
+    wrapper.unmount();
   });
 });

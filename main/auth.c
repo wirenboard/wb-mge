@@ -1,34 +1,50 @@
 #include "auth.h"
+#include "http_peer.h"
 #include "json_utils.h"
+#include "login_limiter.h"
 #include "setting_items.h"
 #include "cJSON.h"
 
 #include <assert.h>
 #include <esp_log.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <string.h>
-#include <errno.h>
 #include "array_size.h"
 #include "freertos/semphr.h"
 
 
 #define MAX_SESSIONS            10
-#define COOKIE_MAX_LEN          (11 + 10 + 35 + 1)   // "session_id=" (11) + uint32_max digits (10) + "; HttpOnly; SameSite=Strict; Path=/" (35) + '\0' (1)
+#define AUTH_US_PER_MS          1000
+#define AUTH_SESSION_ID_HEX_LEN (AUTH_SESSION_ID_LEN * 2)
+#define AUTH_SESSION_LIFETIME_MS (24LL * 60 * 60 * 1000)
+#define AUTH_COOKIE_NAME        "session_id"
+#define AUTH_COOKIE_ATTRIBUTES  "; HttpOnly; SameSite=Strict; Path=/"
+#define COOKIE_MAX_LEN          (sizeof(AUTH_COOKIE_NAME "=") - 1 + AUTH_SESSION_ID_HEX_LEN + sizeof(AUTH_COOKIE_ATTRIBUTES))
+// Marks the RTC copy of the sessions as written by this firmware since the last power-up.
+#define AUTH_BACKUP_MAGIC       0x5E5510A5u
+#define AUTH_HEX_DIGITS         "0123456789abcdef"
+#define AUTH_HEX_DIGIT_BITS     4
+#define AUTH_HEX_DIGIT_MASK     0x0F
 
 
 typedef struct {
-    uint32_t session_ids[MAX_SESSIONS];
+    auth_session_id_t ids[MAX_SESSIONS];
+    int64_t created_ms[MAX_SESSIONS];
     int current_index;
 } session_buffer_t;
 
 static const char *TAG = "auth";
 
-static session_buffer_t session_buffer = {
-    .session_ids = {0},
-    .current_index = 0,
-};
+_Static_assert(HTTP_PEER_ADDR_LEN == LOGIN_LIMITER_CLIENT_LEN, "login_limiter takes the address http_peer writes");
+
+static session_buffer_t session_buffer = {0};
 
 static SemaphoreHandle_t session_mutex = NULL;
+
+static auth_sessions_dropped_hook_t sessions_dropped_hook = NULL;
+
+static int64_t auth_now_ms(void);
 
 static inline void session_lock(void)
 {
@@ -41,128 +57,207 @@ static inline void session_unlock(void)
     xSemaphoreGive(session_mutex);
 }
 
-// Backup session IDs buffer is used to restore sessions only
-// when reset reason is ESP_RST_SW (esp_restart() called)
-// Separate buffer is used to increase session search speed
-static RTC_NOINIT_ATTR uint32_t backup_session_ids[MAX_SESSIONS];
+// A copy of the session ids in RTC memory lets the sessions survive a software restart (reboot
+// command, firmware update), so the web interface that started it stays logged in. It is restored
+// only when the reset reason is ESP_RST_SW, and rewritten on every change of the sessions.
+// The creation times are not kept: after a restart the day of a session counts from the restart.
+static RTC_NOINIT_ATTR auth_session_id_t backup_session_ids[MAX_SESSIONS];
 static RTC_NOINIT_ATTR int backup_current_index;
+static RTC_NOINIT_ATTR uint32_t backup_magic;
 
+
+static bool session_id_is_free(const auth_session_id_t *id)
+{
+    uint8_t any = 0;
+    for (int i = 0; i < AUTH_SESSION_ID_LEN; i++) {
+        any |= id->bytes[i];
+    }
+    return (any == 0);
+}
+
+// Compares every byte whatever the first difference, so the time an answer takes does not tell a
+// guesser how much of an id it got right.
+static bool session_ids_equal(const auth_session_id_t *a, const auth_session_id_t *b)
+{
+    uint8_t diff = 0;
+    for (int i = 0; i < AUTH_SESSION_ID_LEN; i++) {
+        diff |= (uint8_t)(a->bytes[i] ^ b->bytes[i]);
+    }
+    return (diff == 0);
+}
 
 static void defrag_session_buf(void)
 {
     int write = 0;
 
-    for (int read = 0; read < ARRAY_SIZE(session_buffer.session_ids); read++) {
-        if (session_buffer.session_ids[read]) {
+    for (int read = 0; read < MAX_SESSIONS; read++) {
+        if (!session_id_is_free(&session_buffer.ids[read])) {
             if (write != read) {
-                session_buffer.session_ids[write] = session_buffer.session_ids[read];
-                session_buffer.session_ids[read] = 0;
+                session_buffer.ids[write] = session_buffer.ids[read];
+                session_buffer.created_ms[write] = session_buffer.created_ms[read];
+                memset(&session_buffer.ids[read], 0, sizeof(session_buffer.ids[read]));
+                session_buffer.created_ms[read] = 0;
             }
             write++;
         }
     }
 
-    session_buffer.current_index = write % ARRAY_SIZE(session_buffer.session_ids);
+    session_buffer.current_index = write % MAX_SESSIONS;
 
-    ESP_LOGD(TAG, "Session IDs buffer was defragmented, current_index: %d", session_buffer.current_index);
+    ESP_LOGD(TAG, "Session buffer was defragmented, current_index: %d", session_buffer.current_index);
 }
-
 
 static void load_session_buf(void)
 {
-    memcpy(&session_buffer.session_ids[0], &backup_session_ids[0], sizeof(session_buffer.session_ids));
-    // Validate restored index to guard against uninitialized RTC memory on first SW reboot
+    if (backup_magic != AUTH_BACKUP_MAGIC) {
+        ESP_LOGI(TAG, "No saved auth sessions to restore");
+        return;
+    }
+
+    int64_t now_ms = auth_now_ms();
+    memcpy(&session_buffer.ids[0], &backup_session_ids[0], sizeof(session_buffer.ids));
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        session_buffer.created_ms[i] = now_ms;
+    }
     if ((backup_current_index >= 0) && (backup_current_index < MAX_SESSIONS)) {
         session_buffer.current_index = backup_current_index;
     } else {
         session_buffer.current_index = 0;
     }
-    ESP_LOGD(TAG, "Session IDs was read from backup buffer, current_index: %d", session_buffer.current_index);
+    ESP_LOGD(TAG, "Sessions were read from the backup buffer, current_index: %d", session_buffer.current_index);
 }
-
 
 static void save_session_buf(void)
 {
-    memcpy(&backup_session_ids[0], &session_buffer.session_ids[0], sizeof(backup_session_ids));
+    memcpy(&backup_session_ids[0], &session_buffer.ids[0], sizeof(backup_session_ids));
     backup_current_index = session_buffer.current_index;
-    ESP_LOGD(TAG, "Session IDs was saved to backup buffer");
+    backup_magic = AUTH_BACKUP_MAGIC;
+    ESP_LOGD(TAG, "Sessions were saved to the backup buffer");
 }
 
-
-static void add_session_id(session_buffer_t *buffer, uint32_t session_id)
+static void add_session(const auth_session_id_t *id)
 {
-    ESP_LOGD(TAG, "Adding session ID: %" PRIu32, session_id);
-    buffer->session_ids[buffer->current_index] = session_id;
-    buffer->current_index = (buffer->current_index + 1) % MAX_SESSIONS;
+    int slot = session_buffer.current_index;
+    session_buffer.ids[slot] = *id;
+    session_buffer.created_ms[slot] = auth_now_ms();
+    session_buffer.current_index = (slot + 1) % MAX_SESSIONS;
+    save_session_buf();
+    ESP_LOGD(TAG, "Session added to slot %d", slot);
+}
+
+static int find_session(const auth_session_id_t *id)
+{
+    if (session_id_is_free(id)) {
+        return -1;
+    }
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        if (session_ids_equal(&session_buffer.ids[i], id)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void remove_session_at(int slot)
+{
+    memset(&session_buffer.ids[slot], 0, sizeof(session_buffer.ids[slot]));
+    session_buffer.created_ms[slot] = 0;
+    defrag_session_buf();
     save_session_buf();
 }
 
-static inline bool session_id_exists(uint32_t session_id)
+// True for a live session; a session older than its lifetime is removed on the way.
+static bool session_is_valid(const auth_session_id_t *id)
 {
-    for (int i = 0; i < MAX_SESSIONS; i++) {
-        if (session_buffer.session_ids[i] == session_id) {
-            return true;
-        }
+    int slot = find_session(id);
+    if (slot < 0) {
+        return false;
     }
-    return false;
+    if ((auth_now_ms() - session_buffer.created_ms[slot]) >= AUTH_SESSION_LIFETIME_MS) {
+        ESP_LOGI(TAG, "Session in slot %d expired", slot);
+        remove_session_at(slot);
+        return false;
+    }
+    return true;
 }
 
-static inline void find_and_remove_session_id(uint32_t session_id)
+static int hex_digit_value(char c)
 {
-    for (int i = 0; i < MAX_SESSIONS; i++) {
-        if (session_buffer.session_ids[i] == session_id) {
-            session_buffer.session_ids[i] = 0;
-            defrag_session_buf();
-            save_session_buf();
-            ESP_LOGD(TAG, "Session ID %" PRIu32 " removed", session_id);
-            break;
-        }
+    const char *digit = strchr(AUTH_HEX_DIGITS, c);
+    if ((c == '\0') || (digit == NULL)) {
+        return -1;
     }
+    return (int)(digit - AUTH_HEX_DIGITS);
 }
 
-static uint32_t get_session_id_from_cookie(httpd_req_t *req)
+// Reads the session id from the cookie: exactly AUTH_SESSION_ID_HEX_LEN lowercase hex digits, as
+// set_cookie_session_id() writes them. Anything else, and no cookie at all, leaves *id all zero.
+static bool get_session_id_from_cookie(httpd_req_t *req, auth_session_id_t *id)
 {
-    char session_id_str[COOKIE_MAX_LEN];
-    size_t buf_len = sizeof(session_id_str);
-    if (httpd_req_get_cookie_val(req, "session_id", session_id_str, &buf_len) == ESP_OK) {
-        ESP_LOGD(TAG, "Session ID from cookie: %s", session_id_str);
+    char value[AUTH_SESSION_ID_HEX_LEN + 1] = {0};
+    size_t value_len = sizeof(value);
 
-        char *endptr;
-        errno = 0;
-        uint64_t value = strtoul(session_id_str, &endptr, 10);
-
-        if ((errno == ERANGE) || (value > UINT32_MAX)) {
-            ESP_LOGE(TAG, "Overflow occurred");
-            return 0;
-        }
-        if (endptr == session_id_str) {
-            ESP_LOGE(TAG, "No digits were found, session_id_str: '%s'", session_id_str);
-            return 0;
-        }
-        if (*endptr != '\0') {
-            ESP_LOGE(TAG, "Further characters after number: %s", endptr);
-            return 0;
-        }
-
-        return (uint32_t)value;
+    memset(id, 0, sizeof(*id));
+    if (httpd_req_get_cookie_val(req, AUTH_COOKIE_NAME, value, &value_len) != ESP_OK) {
+        return false;                       // no cookie, or one longer than any id
     }
-    return 0;
+    if (strlen(value) != AUTH_SESSION_ID_HEX_LEN) {
+        return false;
+    }
+
+    auth_session_id_t parsed = {0};
+    for (int i = 0; i < AUTH_SESSION_ID_LEN; i++) {
+        int high = hex_digit_value(value[i * 2]);
+        int low = hex_digit_value(value[(i * 2) + 1]);
+        if ((high < 0) || (low < 0)) {
+            return false;
+        }
+        parsed.bytes[i] = (uint8_t)((high << AUTH_HEX_DIGIT_BITS) | low);
+    }
+    *id = parsed;
+    return !session_id_is_free(id);
 }
 
-
-static uint32_t generate_unique_session_id(void)
+static void generate_unique_session_id(auth_session_id_t *id)
 {
-    uint32_t session_id = 0;
-
     do {
-        session_id = esp_random();
-    } while (session_id == 0 || session_id_exists(session_id));
-
-    return session_id;
+        esp_fill_random(id->bytes, sizeof(id->bytes));
+    } while (session_id_is_free(id) || (find_session(id) >= 0));
 }
 
+static void drop_sessions_locked(int keep_slot)
+{
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        if (i != keep_slot) {
+            memset(&session_buffer.ids[i], 0, sizeof(session_buffer.ids[i]));
+            session_buffer.created_ms[i] = 0;
+        }
+    }
+    defrag_session_buf();
+    save_session_buf();
+}
 
-static uint32_t authorization(char *login_req, char *pass_req)
+// True while the web interface password is still the factory one. The web interface then makes
+// the user set another password before anything else; the API itself keeps working, so the scripts
+// that log in with the factory password (production test, OTA from make) are not broken.
+static bool password_change_required(void)
+{
+    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
+    const char *default_pass = setting_items_get_default_value(KEY_PASS);
+
+    if ((default_pass == NULL) || (setting_items_read(KEY_PASS, pass) != ESP_OK)) {
+        return false;
+    }
+    return (strncmp(pass, default_pass, SETTING_ITEM_MAX_STR_LEN) == 0);
+}
+
+static int64_t auth_now_ms(void)
+{
+    return (esp_timer_get_time() / AUTH_US_PER_MS);
+}
+
+// Opens a session for the right credentials and writes its id; false for wrong ones.
+static bool authorization(char *login_req, char *pass_req, auth_session_id_t *id)
 {
     ESP_LOGD(TAG, "Authorization attempt");
 
@@ -173,26 +268,29 @@ static uint32_t authorization(char *login_req, char *pass_req)
         (setting_items_read(KEY_PASS, pass) != ESP_OK))
     {
         ESP_LOGE(TAG, "Failed to read login or pass from storage");
-        return 0;
+        return false;
     }
 
     if ((strncmp(login_req, login, SETTING_ITEM_MAX_STR_LEN) != 0) ||
         (strncmp(pass_req, pass, SETTING_ITEM_MAX_STR_LEN) != 0))
     {
         ESP_LOGW(TAG, "Invalid login or password");
-        return 0;
+        return false;
     }
 
-    uint32_t session_id = generate_unique_session_id();
-    add_session_id(&session_buffer, session_id);
-
-    return session_id;
+    generate_unique_session_id(id);
+    add_session(id);
+    return true;
 }
 
-static inline bool set_cookie_session_id(httpd_req_t *req, uint32_t session_id, char *cookie_header)
+static bool set_cookie_session_id(httpd_req_t *req, const auth_session_id_t *id, char *cookie_header)
 {
-    snprintf(cookie_header, COOKIE_MAX_LEN, "session_id=%" PRIu32 "; HttpOnly; SameSite=Strict; Path=/", session_id);
-    ESP_LOGD(TAG, "Cookie header: %s", cookie_header);
+    char hex[AUTH_SESSION_ID_HEX_LEN + 1] = {0};
+    for (int i = 0; i < AUTH_SESSION_ID_LEN; i++) {
+        hex[i * 2] = AUTH_HEX_DIGITS[id->bytes[i] >> AUTH_HEX_DIGIT_BITS];
+        hex[(i * 2) + 1] = AUTH_HEX_DIGITS[id->bytes[i] & AUTH_HEX_DIGIT_MASK];
+    }
+    snprintf(cookie_header, COOKIE_MAX_LEN, AUTH_COOKIE_NAME "=%s" AUTH_COOKIE_ATTRIBUTES, hex);
     if (httpd_resp_set_hdr(req, "Set-Cookie", cookie_header) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to set cookie header");
         return false;
@@ -234,6 +332,10 @@ esp_err_t auth_init(void)
     } else {
         ESP_LOGI(TAG, "Auth sessions were reset");
     }
+    // Rewritten at once, so the RTC copy always matches the live sessions: after a power-up it
+    // still holds the sessions from before the power loss, which a later software restart would
+    // otherwise bring back.
+    save_session_buf();
 
     session_mutex = xSemaphoreCreateMutex();
     assert(session_mutex != NULL);
@@ -244,18 +346,18 @@ esp_err_t auth_init(void)
 
 bool auth_middleware_check(httpd_req_t *req)
 {
-    uint32_t session_id = get_session_id_from_cookie(req);
+    auth_session_id_t session_id = {0};
     bool valid = false;
 
-    if (session_id != 0) {
+    if (get_session_id_from_cookie(req, &session_id)) {
         session_lock();
-        valid = session_id_exists(session_id);
+        valid = session_is_valid(&session_id);
         session_unlock();
         if (!valid) {
-            ESP_LOGW(TAG, "Session ID %" PRIu32 " is not valid", session_id);
+            ESP_LOGW(TAG, "Session is not valid");
         }
     } else {
-        ESP_LOGW(TAG, "Session ID cookie not found");
+        ESP_LOGW(TAG, "No valid session cookie");
     }
 
     if (valid) {
@@ -271,8 +373,31 @@ esp_err_t auth_login_handler(httpd_req_t *req)
 {
     ESP_LOGD(TAG, "Login request received");
 
-    if (req->content_len > JSON_UTILS_REQ_RECV_BUF_SIZE) {
+    if (req->content_len > AUTH_LOGIN_MAX_BODY_LEN) {
         return json_utils_send_error(req, "Login request is too large");
+    }
+
+    // A client that has to wait is refused before its credentials are even read, so a correct
+    // password sent during the wait does not get in either. The answer is still 200 with
+    // "auth": false, as for any refused login, plus the seconds left in "retry_after".
+    uint8_t client[HTTP_PEER_ADDR_LEN] = {0};
+    (void)http_peer_get_addr(req, client);  // on failure every such client shares the zero address
+
+    session_lock();
+    uint32_t wait_seconds = login_limiter_wait_seconds(client, auth_now_ms());
+    session_unlock();
+
+    if (wait_seconds > 0) {
+        ESP_LOGW(TAG, "Login refused, the client has to wait %" PRIu32 " s more", wait_seconds);
+        cJSON *locked_json = cJSON_CreateObject();
+        if (locked_json == NULL) {
+            return json_utils_send_error(req, "Failed to create response");
+        }
+        cJSON_AddBoolToObject(locked_json, "auth", false);
+        cJSON_AddStringToObject(locked_json, "error", "Too many failed login attempts");
+        cJSON_AddNumberToObject(locked_json, "retry_after", wait_seconds);
+        json_utils_send_response(req, NULL, locked_json);
+        return ESP_OK;
     }
 
     cJSON *request_json = json_utils_receive_json(req);
@@ -289,11 +414,17 @@ esp_err_t auth_login_handler(httpd_req_t *req)
         cJSON *pass_req = cJSON_GetObjectItem(request_json, "pass");
 
         if ((login_req->type == cJSON_String) && (pass_req->type == cJSON_String)) {
+            auth_session_id_t session_id = {0};
             session_lock();
-            uint32_t session_id = authorization(login_req->valuestring, pass_req->valuestring);
+            bool authorized = authorization(login_req->valuestring, pass_req->valuestring, &session_id);
+            if (authorized) {
+                login_limiter_record_success(client);
+            } else {
+                login_limiter_record_failure(client, auth_now_ms());
+            }
             session_unlock();
-            if (session_id != 0) {
-                result = set_cookie_session_id(req, session_id, cookie_header);
+            if (authorized) {
+                result = set_cookie_session_id(req, &session_id, cookie_header);
             } else {
                 cJSON_AddStringToObject(response_json, "error", "Invalid login or password");
             }
@@ -305,6 +436,9 @@ esp_err_t auth_login_handler(httpd_req_t *req)
     }
 
     cJSON_AddBoolToObject(response_json, "auth", result);
+    if (result) {
+        cJSON_AddBoolToObject(response_json, "password_change_required", password_change_required());
+    }
     json_utils_send_response(req, request_json, response_json);
     return ESP_OK;
 }
@@ -313,13 +447,21 @@ esp_err_t auth_logout_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "Logout request received");
 
-    uint32_t session_id = get_session_id_from_cookie(req);
-    if (session_id != 0) {
+    auth_session_id_t session_id = {0};
+    bool removed = false;
+    if (get_session_id_from_cookie(req, &session_id)) {
         session_lock();
-        find_and_remove_session_id(session_id);
+        int slot = find_session(&session_id);
+        if (slot >= 0) {
+            remove_session_at(slot);
+            removed = true;
+        }
         session_unlock();
     } else {
         ESP_LOGW(TAG, "Session ID cookie not found, skipping logout");
+    }
+    if (removed && (sessions_dropped_hook != NULL)) {
+        sessions_dropped_hook();
     }
 
     cJSON *response_json = cJSON_CreateObject();
@@ -337,8 +479,101 @@ esp_err_t auth_session_check_handler(httpd_req_t *req)
     if (!auth_middleware_check(req)) {
         return ESP_OK;
     }
-    httpd_resp_send(req, NULL, 0);
+
+    // The web interface asks here after a page reload whether the password still has to be changed.
+    cJSON *response_json = cJSON_CreateObject();
+    if (response_json == NULL) {
+        return json_utils_send_error(req, "Failed to create response");
+    }
+    cJSON_AddBoolToObject(response_json, "password_change_required", password_change_required());
+    json_utils_send_response(req, NULL, response_json);
     return ESP_OK;
+}
+
+auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const char *current_pass,
+                                                       uint32_t *wait_seconds)
+{
+    *wait_seconds = 0;
+    if (password_change_required()) {
+        return AUTH_CURRENT_PASS_OK;
+    }
+
+    uint8_t client[HTTP_PEER_ADDR_LEN] = {0};
+    (void)http_peer_get_addr(req, client);
+
+    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
+    bool have_pass = (setting_items_read(KEY_PASS, pass) == ESP_OK);
+
+    auth_current_pass_result_t result = AUTH_CURRENT_PASS_WRONG;
+    session_lock();
+    *wait_seconds = login_limiter_wait_seconds(client, auth_now_ms());
+    if (*wait_seconds > 0) {
+        result = AUTH_CURRENT_PASS_WAIT;
+    } else if (current_pass == NULL) {
+        result = AUTH_CURRENT_PASS_WRONG;     // not sent: not a guess, so not counted
+    } else if (have_pass && (strncmp(current_pass, pass, SETTING_ITEM_MAX_STR_LEN) == 0)) {
+        login_limiter_record_success(client);
+        result = AUTH_CURRENT_PASS_OK;
+    } else {
+        login_limiter_record_failure(client, auth_now_ms());
+        result = AUTH_CURRENT_PASS_WRONG;
+    }
+    session_unlock();
+    return result;
+}
+
+void auth_request_session(httpd_req_t *req, auth_session_id_t *id)
+{
+    (void)get_session_id_from_cookie(req, id);
+}
+
+bool auth_session_is_alive(const auth_session_id_t *id)
+{
+    if (session_mutex == NULL) {
+        return false;
+    }
+    session_lock();
+    bool alive = session_is_valid(id);
+    session_unlock();
+    return alive;
+}
+
+void auth_set_sessions_dropped_hook(auth_sessions_dropped_hook_t hook)
+{
+    sessions_dropped_hook = hook;
+}
+
+void auth_drop_all_sessions(void)
+{
+    // A factory reset by the Config button can come before the web server, and with it this
+    // module, is initialised; nothing else touches the sessions yet, so no lock is needed then.
+    if (session_mutex != NULL) {
+        session_lock();
+        drop_sessions_locked(-1);
+        session_unlock();
+    } else {
+        drop_sessions_locked(-1);
+    }
+    ESP_LOGI(TAG, "All sessions were dropped");
+
+    if (sessions_dropped_hook != NULL) {
+        sessions_dropped_hook();
+    }
+}
+
+void auth_drop_other_sessions(httpd_req_t *req)
+{
+    auth_session_id_t session_id = {0};
+    (void)get_session_id_from_cookie(req, &session_id);
+
+    session_lock();
+    drop_sessions_locked(find_session(&session_id));
+    session_unlock();
+    ESP_LOGI(TAG, "All other sessions were dropped");
+
+    if (sessions_dropped_hook != NULL) {
+        sessions_dropped_hook();
+    }
 }
 
 #ifdef __unittest_env__
@@ -347,6 +582,15 @@ void auth_reset_for_test(void)
     memset(&session_buffer, 0, sizeof(session_buffer));
     memset(&backup_session_ids[0], 0, sizeof(backup_session_ids));
     backup_current_index = 0;
+    backup_magic = 0;
+    login_limiter_reset();
+    sessions_dropped_hook = NULL;
     session_mutex = NULL;   // "not initialized yet": the next auth_init() runs the full boot path
+}
+
+void auth_simulate_restart_for_test(void)
+{
+    memset(&session_buffer, 0, sizeof(session_buffer));
+    session_mutex = NULL;
 }
 #endif /* __unittest_env__ */

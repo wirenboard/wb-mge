@@ -5,10 +5,14 @@ export type DeepPartial<T> = T extends object ? {
 export interface Auth {
   auth: boolean;
   error?: string;
+  // Sent with a successful login: the password is still the factory one.
+  password_change_required?: boolean;
+  // Sent instead of checking the credentials while the client has to wait after too many failures.
+  retry_after?: number;
 }
 
 export interface Session {
-  session_id: number;
+  password_change_required?: boolean;
 }
 
 export interface Uptime {
@@ -89,6 +93,9 @@ export interface Info {
 
 export type WiFiSecuityProtocol = 'open' | 'wpa2_psk' | 'wpa3_psk';
 
+// efuse: the factory password from eFuse; mac: the one derived from the MAC on devices without it.
+export type ApPassSource = 'efuse' | 'mac' | 'user';
+
 export type Baudrate = 1200 | 2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200;
 
 export type Stopbits = '1' | '1.5' | '2';
@@ -122,8 +129,12 @@ export interface RsSettings {
 export interface Settings {
   hostname: string;
   login: string;
+  // Never sent by the device, only to it: a new password.
   pass?: string;
+  // Only sent to the device, with a new login or password once the factory password is gone.
+  current_pass?: string;
   web_port: number;
+  allowed_hosts?: string;
   io_bus: boolean;
   vout: boolean;
   cache_modbus_port: number;
@@ -138,10 +149,15 @@ export interface Settings {
     ap_gw_static: string;
     ap_ssid: string;
     ap_auth: WiFiSecuityProtocol;
-    ap_pass: string;
+    // Never sent by the device, only to it, as sta_pass.
+    ap_pass?: string;
+    ap_pass_set?: boolean;
+    ap_pass_source?: ApPassSource;
     sta_ssid: string;
     sta_auth: WiFiSecuityProtocol;
-    sta_pass: string;
+    // Never sent by the device, only to it; sta_pass_set says whether one is stored.
+    sta_pass?: string;
+    sta_pass_set?: boolean;
     sta_dhcpc: boolean;
     sta_ip_static: string;
     sta_gw_static: string;

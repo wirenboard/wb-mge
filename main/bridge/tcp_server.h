@@ -7,6 +7,8 @@
 
 esp_err_t tcp_server_init(int port, tcp_receive_handler_t tcps_receive_handler, tcp_desc_t **out_desc);
 void tcp_server_set_max_connections(tcp_desc_t *desc, uint32_t max_connections);
+// Make the server share a client limit with the other servers of the pool.
+void tcp_server_join_pool(tcp_desc_t *desc, tcp_server_pool_t *pool);
 /* Send on a socket the caller owns — i.e. from the per-connection receiver task, which is
  * the task that closes that socket and only does so after the receive handler returns.
  * Any other caller must use one of the two functions below: sampling a socket and passing

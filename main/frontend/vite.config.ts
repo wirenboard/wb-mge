@@ -1,8 +1,15 @@
 /// <reference types="vitest" />
 import vue from '@vitejs/plugin-vue';
 import VueI18nPlugin from '@intlify/unplugin-vue-i18n/vite';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type ProxyOptions } from 'vite';
 import svgLoader from 'vite-svg-loader';
+
+// The device refuses changes whose Origin names another host than Host does, and the dev server's
+// own origin is not the device's. Requests without Origin, as from scripts, are taken.
+const dropOrigin: ProxyOptions['configure'] = (proxy) => {
+  proxy.on('proxyReq', (proxyReq) => proxyReq.removeHeader('origin'));
+  proxy.on('proxyReqWs', (proxyReq) => proxyReq.removeHeader('origin'));
+};
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
@@ -28,11 +35,13 @@ export default defineConfig(({ mode }) => {
           target: env?.PROXY_TARGET || 'http://localhost:60081',
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/api/, ''),
+          configure: dropOrigin,
         },
         '/sniffer': {
           target: env?.PROXY_TARGET || 'http://localhost:60081',
           changeOrigin: true,
           ws: true,
+          configure: dropOrigin,
         },
       }
     },
@@ -57,7 +66,8 @@ export default defineConfig(({ mode }) => {
         },
         {
           // Integration tests: Vue component mounting with happy-dom.
-          plugins: [vue(), svgLoader(), VueI18nPlugin({})],
+          // strictMessage off as in the build: the login page heading carries markup for v-html.
+          plugins: [vue(), svgLoader(), VueI18nPlugin({ strictMessage: false })],
           resolve: { alias: { '@': '/src' } },
           test: {
             name: 'integration',

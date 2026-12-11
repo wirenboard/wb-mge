@@ -108,6 +108,14 @@ esp_err_t httpd_resp_send(httpd_req_t *req, const char *buf, ssize_t buf_len);
  * unauthenticated upgrade and to evict the previous single-slot WS client. */
 esp_err_t httpd_sess_trigger_close(httpd_handle_t handle, int sockfd);
 
+typedef void (*httpd_work_fn_t)(void *arg);
+
+/* Records the work instead of running it: a test runs mock_httpd_queue_work_fn itself, as the
+ * server task would later. */
+esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *arg);
+extern int mock_httpd_queue_work_called;
+extern httpd_work_fn_t mock_httpd_queue_work_fn;
+
 /* Controllable mock state for httpd_ws_get_fd_info and httpd_ws_send_data.
  * Defined in esp_http_server_mock.c; tests use mock_esp_http_server_reset()
  * in setUp() to restore defaults before each test case. */

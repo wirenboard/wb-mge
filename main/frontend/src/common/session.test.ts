@@ -90,4 +90,36 @@ describe('useSession', () => {
     expect(await useSession()).toBe(true);
     expect(apiMock).toHaveBeenCalledTimes(2);
   });
+
+  it('P3-005: the probe takes passwordChangeRequired from the /session answer', async () => {
+    const apiMock = vi.fn().mockResolvedValue({ password_change_required: true });
+    vi.doMock('@/utils/api', () => ({ api: apiMock }));
+
+    const { useSession, passwordChangeRequired } = await import('@/common/session');
+
+    expect(await useSession()).toBe(true);
+    expect(passwordChangeRequired.value).toBe(true);
+  });
+
+  it('P3-006: an answer without the flag means no password change', async () => {
+    const apiMock = vi.fn().mockResolvedValue({ password_change_required: false });
+    vi.doMock('@/utils/api', () => ({ api: apiMock }));
+
+    const { useSession, passwordChangeRequired } = await import('@/common/session');
+    passwordChangeRequired.value = true;
+
+    expect(await useSession()).toBe(true);
+    expect(passwordChangeRequired.value).toBe(false);
+  });
+
+  it('P3-007: losing the session clears passwordChangeRequired', async () => {
+    const apiMock = vi.fn().mockResolvedValue({ password_change_required: true });
+    vi.doMock('@/utils/api', () => ({ api: apiMock }));
+
+    const { useSession, hasSession, passwordChangeRequired } = await import('@/common/session');
+
+    expect(await useSession()).toBe(true);
+    hasSession.value = false;
+    expect(passwordChangeRequired.value).toBe(false);
+  });
 });

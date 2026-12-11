@@ -11,6 +11,7 @@
 #define DEFAULT_LOGIN               "admin"
 #define DEFAULT_PASS                "admin"
 #define DEFAULT_WEB_PORT            "80"
+#define DEFAULT_ALLOWED_HOSTS       ""
 
 #define DEFAULT_BAUDRATE            "9600"
 #define DEFAULT_STOPBITS            UART_STOP_BITS_2_STR

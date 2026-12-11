@@ -148,7 +148,7 @@ static uint16_t http_server_release(void)
 // If none of them binds, that is the end of it: log and return. NO REBOOT — do not add one back.
 // The ladder tells its rungs apart only by "ret != ESP_OK", while http_server_init_port() collapses
 // every reason for a refusal into a single ESP_FAIL: out of heap, LWIP out of sockets (httpd alone
-// takes up to MAX_OPEN_SOCKETS of CONFIG_LWIP_MAX_SOCKETS, and the two bridge TCP servers and the
+// takes up to HTTP_SERVER_MAX_OPEN_SOCKETS of CONFIG_LWIP_MAX_SOCKETS, and the two bridge TCP servers and the
 // cache server hold theirs on top), a refused wifi_scan_init()/auth_init(). Those causes sink every
 // rung alike, so "no port bound" says nothing about the ports — a busy gateway would reboot itself
 // mid-Modbus-traffic on a plain "Save" click, when waiting would have been enough. A reboot also

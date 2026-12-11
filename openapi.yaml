@@ -1,7 +1,20 @@
 openapi: 3.1.0
 info:
   title: WB-MGE HTTP API
-  version: 1.0.0
+  version: 2.0.0
+  description: >-
+    Every endpoint, the static files of the web interface and the sniffer WebSocket included,
+    answers only when the Host header is an IP address, the device hostname,
+    <hostname>.local, localhost or one of the names in the allowed_hosts setting; the port is
+    ignored. Any other Host gets the MisdirectedRequest response before the endpoint runs, and a
+    WebSocket upgrade with such a Host is closed right after the handshake. A request without
+    Host is served.
+
+    A request that changes something (any method but GET, HEAD and OPTIONS) and a WebSocket
+    upgrade are taken from a browser only from the device's own pages: when the Origin header
+    names another host than Host does, or is "null", the request gets the ForeignOrigin response
+    and the WebSocket is closed right after the handshake. The scheme and the ports are not
+    compared. A request without Origin, as from a script, is served.
 servers:
   - url: http://localhost
 security:
@@ -10,6 +23,17 @@ paths:
   /auth:
     post:
       summary: Authenticate user
+      description: |
+        Password guessing is slowed down per client address: after 5 failed logins in a row the
+        client has to wait 1 s before its next attempt, twice as long after every further failure,
+        up to 60 s. A successful login clears the count. While the client waits, the request is
+        refused without checking the credentials — the right password included — with HTTP 200,
+        `auth: false` and the seconds left in `retry_after`. Requests without credentials are not
+        counted.
+
+        A successful login reports in `password_change_required` whether the password is still the
+        factory one. The web interface then makes the user set another password before anything
+        else; the API itself is not restricted.
       security: []  # Override global security - no auth required
       requestBody:
         required: true
@@ -21,7 +45,7 @@ paths:
                 login:
                   type: string
                   minLength: 1
-                  maxLength: 32
+                  maxLength: 31
                   pattern: '^[a-zA-Z0-9_-]+$'
                   description: "Username, alphanumeric, underscore and hyphen"
                 pass:
@@ -44,16 +68,36 @@ paths:
                   error:
                     type: string
                     maxLength: 255
+                  password_change_required:
+                    type: boolean
+                    description: "Only with auth: true. The password is still the factory one."
+                  retry_after:
+                    type: integer
+                    minimum: 1
+                    maximum: 60
+                    description: "Only while the client has to wait: seconds left, rounded up."
               examples:
                 success:
                   summary: Successful authentication
                   value:
                     auth: true
+                    password_change_required: false
+                factory_password:
+                  summary: Successful authentication with the factory password
+                  value:
+                    auth: true
+                    password_change_required: true
                 failure:
                   summary: Failed authentication
                   value:
                     auth: false
                     error: "Invalid login or password"
+                waiting:
+                  summary: Refused, the client has to wait after too many failures
+                  value:
+                    auth: false
+                    error: "Too many failed login attempts"
+                    retry_after: 4
         '400':
           description: Bad request
           content:
@@ -73,6 +117,16 @@ paths:
       responses:
         '200':
           description: Authenticated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  password_change_required:
+                    type: boolean
+                    description: "The password is still the factory one."
+              example:
+                password_change_required: false
         '401':
           $ref: '#/components/responses/UnauthorizedError'
 
@@ -371,9 +425,19 @@ paths:
   /settings:
     get:
       summary: Get all device settings
+      description: >-
+        No password is returned: neither the web interface one (pass) nor the Wi-Fi ones
+        (wifi.ap_pass, wifi.sta_pass). wifi.ap_pass_set and wifi.sta_pass_set say whether the Wi-Fi
+        ones are set, wifi.ap_pass_source where the access point one comes from. Like every JSON
+        answer of the device, the response carries Cache-Control: no-store.
       responses:
         '200':
           description: Settings
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
           content:
             application/json:
               schema:
@@ -394,6 +458,10 @@ paths:
           $ref: '#/components/responses/UnauthorizedError'
     post:
       summary: Update device settings
+      description: >-
+        A field left out of the request keeps its stored value; this is how a client keeps a
+        password it cannot read back. A request that changes the login or the password has to carry
+        the current password in current_pass, unless the factory password is still set.
       requestBody:
         required: true
         content:
@@ -410,6 +478,20 @@ paths:
                 properties:
                   success:
                     type: boolean
+                  error:
+                    type: string
+                    description: >-
+                      Why the request was refused (success: false). "Current password is wrong": the
+                      request changes the login or the password and current_pass is missing or
+                      wrong; a wrong one counts as a failed login of the client. "Too many failed
+                      login attempts": the client has to wait before its next attempt, see
+                      retry_after.
+                  retry_after:
+                    type: integer
+                    minimum: 1
+                    description: >-
+                      Seconds the client has to wait, with the error "Too many failed login
+                      attempts". The wait is the one POST /auth applies.
                   warnings:
                     type: array
                     description: >-
@@ -448,6 +530,7 @@ paths:
                 cmd:
                   type: string
                   enum: [reboot, set_default_settings]
+                  description: "set_default_settings also ends every session, the caller's included."
               required: [cmd]
       responses:
         '200':
@@ -948,7 +1031,7 @@ paths:
                   hostname:
                     type: string
                     minLength: 1
-                    maxLength: 32
+                    maxLength: 31
                     pattern: '^[a-zA-Z0-9-]+$'
               example:
                 hostname: "my-device"
@@ -1400,9 +1483,36 @@ components:
       type: apiKey
       in: cookie
       name: session_id
+      description: |
+        Set by a successful POST /auth: 128 random bits as 32 lowercase hex digits, with HttpOnly,
+        SameSite=Strict and Path=/. Up to 10 sessions live at once, the oldest giving way to a new
+        login. A session ends a day after its login, on POST /logout, when a POST /settings changes
+        the login or the password (every session except the one that sent it) and on a factory
+        reset of the settings (every session). Sessions survive a software restart (reboot
+        command, firmware update), not a power loss. Dropping sessions also closes the sniffer
+        WebSocket.
   responses:
     UnauthorizedError:
       description: Unauthorized - Session cookie required or invalid
+    MisdirectedRequest:
+      description: >-
+        421 Misdirected Request - the Host header is not a name of the device. The plain-text body,
+        in Russian and in English, names the refused host (without the port, cut to 64 characters,
+        bytes outside printable ASCII replaced by "?") and tells the user to open the device by
+        its IP address and add the name to the allowed names.
+      content:
+        text/plain:
+          schema:
+            type: string
+    ForeignOrigin:
+      description: >-
+        403 Forbidden - a request that changes something came from a page of another site: its
+        Origin names another host than Host does. The plain-text body, in Russian and in English,
+        tells the user to open the web interface of the device by its address or name.
+      content:
+        text/plain:
+          schema:
+            type: string
     SuccessResponse:
       description: Operation successful
       content:
@@ -1525,10 +1635,28 @@ components:
           description: "Access point SSID, 1-31 printable ASCII characters"
         ap_pass:
           type: string
-          minLength: 8
+          writeOnly: true
+          minLength: 0
           maxLength: 63
-          pattern: '^[ -~]+$'
-          description: "WPA password, 8-63 printable ASCII characters"
+          pattern: '^([ -~]{8,63})?$'
+          description: >-
+            WPA password, 8-63 printable ASCII characters; empty for an open access point. Never
+            returned by GET /settings: see ap_pass_set and ap_pass_source. Leave it out of a POST to
+            keep the stored one.
+        ap_pass_set:
+          type: boolean
+          readOnly: true
+          description: "Whether an access point password is set. Ignored in a POST."
+        ap_pass_source:
+          type: string
+          readOnly: true
+          enum: [efuse, mac, user]
+          description: >-
+            Where the access point password comes from: efuse, the factory password from eFuse
+            printed on the device label; mac, the one derived from the MAC address on devices
+            without a password in eFuse; user, any other, the empty one of an open access point
+            included. A password set equal to a factory one is reported as that one. Ignored in a
+            POST.
         sta_ssid:
           type: string
           minLength: 0
@@ -1537,10 +1665,17 @@ components:
           description: "Station network SSID, 0-31 printable ASCII characters. Empty means no station network is configured — this is the factory default and is accepted on write"
         sta_pass:
           type: string
+          writeOnly: true
           minLength: 0
           maxLength: 63
-          pattern: '^[ -~]*$'
-          description: "WPA password, printable ASCII characters"
+          pattern: '^([ -~]{8,63})?$'
+          description: >-
+            WPA password, 8-63 printable ASCII characters; empty for an open network. Never returned by
+            GET /settings: see sta_pass_set. Leave it out of a POST to keep the stored one.
+        sta_pass_set:
+          type: boolean
+          readOnly: true
+          description: "Whether a station Wi-Fi password is set. Ignored in a POST."
         ap_ip_static:
           type: string
           format: ipv4
@@ -1573,21 +1708,37 @@ components:
         hostname:
           type: string
           minLength: 1
-          maxLength: 32
+          maxLength: 31
           pattern: '^[a-zA-Z0-9-]+$'
           description: "Valid hostname, alphanumeric and hyphens only"
         login:
           type: string
           minLength: 1
-          maxLength: 32
+          maxLength: 31
           pattern: '^[a-zA-Z0-9_-]+$'
-          description: "Username, alphanumeric, underscore and hyphen"
+          description: |
+            Username, alphanumeric, underscore and hyphen. Changing it needs current_pass, unless
+            the factory password is still set.
         pass:
           type: string
-          minLength: 0
-          maxLength: 32
+          writeOnly: true
+          minLength: 8
+          maxLength: 31
           pattern: '^[ -~]*$'
-          description: "Password, printable ASCII characters"
+          description: |
+            Password, 8 to 31 printable ASCII characters, different from the login; otherwise the
+            request is refused with success: false ("Password must differ from the login" for the
+            latter). The factory password "admin" is therefore never accepted as a new one. Sending
+            the stored password back unchanged is accepted as it is, whatever its length, and the
+            login may change while the password is still the factory one, back to "admin" included.
+            Never returned by GET /settings. Changing it needs current_pass, unless the factory
+            password is still set.
+        current_pass:
+          type: string
+          writeOnly: true
+          description: |
+            The password set now. Needed only when the request changes the login or the password
+            and the password is not the factory one; ignored otherwise and never stored.
         wifi:
           $ref: '#/components/schemas/WiFiSettings'
         ethernet:
@@ -1602,6 +1753,15 @@ components:
           minimum: 1
           maximum: 65535
           default: 80
+        allowed_hosts:
+          type: string
+          maxLength: 63
+          pattern: '^[ ,]*([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*([ ,]+[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)*[ ,]*)?$'
+          default: ""
+          description: >-
+            Names besides its own that the device answers to, separated by commas and/or spaces:
+            DNS names of letters, digits and hyphens, without a port. A request whose Host is none
+            of these, nor an IP address, the hostname, <hostname>.local or localhost, gets 421.
         io_bus: { type: boolean }
         cache_modbus_port:
           type: integer

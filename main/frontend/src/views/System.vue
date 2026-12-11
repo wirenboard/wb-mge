@@ -9,7 +9,7 @@ import { useInfo } from '@/common/info';
 import { SettingsRefreshError, useSettings } from '@/common/settings';
 import { useUptime } from '@/common/uptime';
 import Switch from '@/components/Switch.vue';
-import type { CommandResponse, UpdateChannel } from '@/common/types';
+import type { CommandResponse, DeepPartial, Settings, UpdateChannel } from '@/common/types';
 import Button from '@/components/Button.vue';
 import Configuration from '@/components/Configuration.vue';
 import InfoRow from '@/components/InfoRow.vue';
@@ -21,6 +21,16 @@ import FileUpload from '@/components/FileUpload.vue';
 import Layout from '@/components/Layout.vue';
 import { api } from '@/utils/api';
 import { onCustomValidation } from '@/utils/validation';
+
+// Names as the firmware's validate_allowed_hosts() accepts them: DNS names of letters, digits and
+// hyphens, separated by commas and/or spaces.
+const DNS_LABEL_PATTERN = '[A-Za-z0-9]([A-Za-z0-9\\-]*[A-Za-z0-9])?';
+const DNS_NAME_PATTERN = `${DNS_LABEL_PATTERN}(\\.${DNS_LABEL_PATTERN})*`;
+const ALLOWED_HOSTS_PATTERN = `[ ,]*(${DNS_NAME_PATTERN}([ ,]+${DNS_NAME_PATTERN})*[ ,]*)?`;
+const ALLOWED_HOSTS_MAX_LENGTH = 63;
+// As the firmware's validate_hostname() accepts it.
+const HOSTNAME_PATTERN = '[A-Za-z0-9\\-]+';
+const HOSTNAME_MAX_LENGTH = 31;
 
 const { t, locale } = useI18n();
 const language = ref<Locale>(locale.value as Locale);
@@ -224,13 +234,30 @@ const cmd = async (command: string, confirmText?: string) => {
   }, 3500);
 };
 
-const updateInterface = () => {
-  if (isChanged(['login', 'pass', 'web_port'])) {
-    updateSettings({
+// The device never sends the password back, so the field starts empty and only a typed one is new.
+const newPasswordEntered = computed(() => !!settings.value?.pass);
+const changesCredentials = computed(() => isChanged(['login']) || newPasswordEntered.value);
+const currentPassword = ref('');
+
+const updateInterface = async () => {
+  if (isChanged(['login', 'web_port']) || newPasswordEntered.value) {
+    const json: DeepPartial<Settings> = {
       login: settings.value!.login,
-      pass: settings.value!.pass,
       web_port: settings.value!.web_port,
-    });
+    };
+    if (newPasswordEntered.value) {
+      json.pass = settings.value!.pass;
+    }
+    if (changesCredentials.value) {
+      json.current_pass = currentPassword.value;
+    }
+    try {
+      await updateSettings(json);
+      currentPassword.value = '';
+    } catch (err) {
+      // updateSettings() has already told the user why; the fields stay as typed for a retry.
+      console.error('Failed to save the web interface settings', err);
+    }
   }
   changeLang(language.value);
 };
@@ -244,7 +271,10 @@ const updateInterface = () => {
       <div class="grid-2">
       <div class="stack">
         <section class="card">
-          <form autocomplete="off" @submit.prevent="updateSettings({ hostname: settings!.hostname })">
+          <form
+            autocomplete="off"
+            @submit.prevent="updateSettings({ hostname: settings!.hostname, allowed_hosts: settings!.allowed_hosts })"
+          >
             <div class="card-header">
               <div class="card-title-wrap">
                 <div class="title">{{ t('device_name') }}</div>
@@ -252,7 +282,7 @@ const updateInterface = () => {
               </div>
               <Button
                 type="submit"
-                :disabled="!settings!.hostname || !isChanged(['hostname'])"
+                :disabled="!settings!.hostname || !isChanged(['hostname', 'allowed_hosts'])"
               >
                 {{ t('save') }}
               </Button>
@@ -260,11 +290,35 @@ const updateInterface = () => {
             <div class="card-body">
               <div class="field">
                 <label for="hostname">{{ t('hostname_label') }}</label>
-                <input id="hostname" v-model="settings!.hostname" type="text" class="mono" name="hostname">
+                <input
+                  id="hostname"
+                  v-model="settings!.hostname"
+                  type="text"
+                  class="mono"
+                  name="hostname"
+                  :maxlength="HOSTNAME_MAX_LENGTH"
+                  :pattern="HOSTNAME_PATTERN"
+                  required
+                  @input="(ev) => onCustomValidation(ev, t('wrong_hostname_pattern'))"
+                />
               </div>
               <InfoRow :label="t('access_url_label')">
                 <a class="mono muted" :href="`http://${settings!.hostname}.local`" target="_blank">http://{{ settings!.hostname }}.local</a>
               </InfoRow>
+              <div class="field">
+                <label for="allowed_hosts">{{ t('allowed_hosts_label') }}</label>
+                <input
+                  id="allowed_hosts"
+                  v-model="settings!.allowed_hosts"
+                  type="text"
+                  class="mono"
+                  name="allowed_hosts"
+                  :maxlength="ALLOWED_HOSTS_MAX_LENGTH"
+                  :pattern="ALLOWED_HOSTS_PATTERN"
+                  @input="(ev) => onCustomValidation(ev, t('wrong_allowed_hosts_pattern'))"
+                />
+                <div class="hint">{{ t('allowed_hosts_hint') }}</div>
+              </div>
             </div>
           </form>
         </section>
@@ -331,13 +385,13 @@ const updateInterface = () => {
         <!-- Web interface card moved to the top of the right column -->
         <section class="card">
           <form
-            :autocomplete="isChanged(['login', 'pass']) ? 'on' : 'off'"
+            :autocomplete="changesCredentials ? 'on' : 'off'"
             @submit.prevent="updateInterface">
             <div class="card-header">
               <div class="title">{{ t('interface') }}</div>
               <Button
                 type="submit"
-                :disabled="!isChanged(['login', 'pass', 'web_port']) && language === locale"
+                :disabled="!isChanged(['login', 'web_port']) && !newPasswordEntered && language === locale"
               >
                 {{ t('save') }}
               </Button>
@@ -366,15 +420,26 @@ const updateInterface = () => {
                 <PasswordInput
                   id="new-password"
                   v-model="settings!.pass"
-                  :placeholder="t('pass_placeholder')"
-                  :autocomplete="isChanged(['pass']) ? 'new-password' : 'off'"
+                  :placeholder="t('pass_unchanged_placeholder')"
+                  :autocomplete="newPasswordEntered ? 'new-password' : 'off'"
                   name="new-password"
                   pattern="^[\x20-\x7E]+$"
-                  minlength="1"
+                  minlength="8"
                   maxlength="31"
-                  required
                   @input="(ev: Event) => onCustomValidation(ev, t('wrong_password_pattern'))"
                 />
+              </div>
+              <div v-if="changesCredentials" class="field">
+                <label for="current-password">{{ t('current_password') }}</label>
+                <PasswordInput
+                  id="current-password"
+                  v-model="currentPassword"
+                  name="current-password"
+                  autocomplete="current-password"
+                  maxlength="31"
+                  required
+                />
+                <div class="hint">{{ t('current_password_hint') }}</div>
               </div>
               <div class="field">
                 <label for="language">{{ t('language') }}</label>
@@ -533,6 +598,10 @@ const updateInterface = () => {
     "firmware": "Firmware",
     "hostname_label": "Name",
     "access_url_label": "Access URL",
+    "allowed_hosts_label": "Allowed names",
+    "allowed_hosts_hint": "Other names the device answers to, separated by commas",
+    "wrong_allowed_hosts_pattern": "Names of Latin letters, digits, hyphens and dots, separated by commas",
+    "wrong_hostname_pattern": "Use only Latin letters, numbers and hyphens",
     "serial_num": "Serial number",
     "power_title": "Power",
     "power_sub": "Supply & auxiliary output",
@@ -583,7 +652,9 @@ const updateInterface = () => {
     "support": "Support",
     "website": "Buy devices",
     "wrong_username_pattern": "Use only Latin letters, numbers, hyphens, and underscores",
-    "wrong_password_pattern": "Use only Latin letters, numbers, spaces, and special characters",
+    "current_password": "Current password",
+    "current_password_hint": "Needed to change the username or the password",
+    "wrong_password_pattern": "8 to 31 characters: Latin letters, numbers, spaces, and special characters",
     "heap_info": "Heap used(hwm)/all",
     "kb": "KB",
     "psram_available": "{kb}",
@@ -598,6 +669,10 @@ const updateInterface = () => {
     "firmware": "Прошивка",
     "hostname_label": "Имя",
     "access_url_label": "mDNS адрес",
+    "allowed_hosts_label": "Разрешённые имена",
+    "allowed_hosts_hint": "Другие имена, на которые отвечает прибор, через запятую",
+    "wrong_allowed_hosts_pattern": "Имена из латинских букв, цифр, дефисов и точек через запятую",
+    "wrong_hostname_pattern": "Используйте только латиницу, цифры и дефисы",
     "serial_num": "Серийный номер",
     "power_title": "Питание",
     "power_sub": "Питание и вспомогательный выход",
@@ -648,7 +723,9 @@ const updateInterface = () => {
     "support": "Техподдержка",
     "website": "Купить устройства",
     "wrong_username_pattern": "Используйте только латиницу, цифры, дефисы и нижние подчеркивания",
-    "wrong_password_pattern": "Используйте только латиницу, цифры, пробелы и спецсимволы",
+    "current_password": "Текущий пароль",
+    "current_password_hint": "Нужен, чтобы сменить имя пользователя или пароль",
+    "wrong_password_pattern": "От 8 до 31 символа: латиница, цифры, пробелы и спецсимволы",
     "heap_info": "Память свободная(минимум)/всего",
     "kb": "КБ",
     "psram_available": "{kb}",
@@ -663,6 +740,10 @@ const updateInterface = () => {
     "firmware": "Микробағдарлама",
     "hostname_label": "Атауы",
     "access_url_label": "Қол жеткізу URL",
+    "allowed_hosts_label": "Рұқсат етілген атаулар",
+    "allowed_hosts_hint": "Құрылғы жауап беретін басқа атаулар, үтір арқылы",
+    "wrong_allowed_hosts_pattern": "Латын әріптерінен, сандардан, дефистер мен нүктелерден тұратын атаулар, үтір арқылы",
+    "wrong_hostname_pattern": "Тек латын әріптері, сандар және дефис қолданыңыз",
     "serial_num": "Сериялық нөмір",
     "power_title": "Қуат",
     "power_sub": "Қуат және көмекші шығыс",
@@ -713,7 +794,9 @@ const updateInterface = () => {
     "support": "Қолдау",
     "website": "Құрылғыларды сатып алу",
     "wrong_username_pattern": "Тек латын әріптері, сандар, дефис және астыңғы сызықша қолданыңыз",
-    "wrong_password_pattern": "Тек латын әріптері, сандар, бос орындар және арнайы таңбалар қолданыңыз",
+    "current_password": "Ағымдағы құпиясөз",
+    "current_password_hint": "Пайдаланушы атын немесе құпиясөзді өзгерту үшін қажет",
+    "wrong_password_pattern": "8-ден 31-ге дейін таңба: латын әріптері, сандар, бос орындар және арнайы таңбалар",
     "heap_info": "Жад своб(мин)/барлығы",
     "kb": "КБ",
     "psram_available": "{kb}",
@@ -728,6 +811,10 @@ const updateInterface = () => {
     "firmware": "Firmware",
     "hostname_label": "Nome",
     "access_url_label": "URL di accesso",
+    "allowed_hosts_label": "Nomi consentiti",
+    "allowed_hosts_hint": "Altri nomi a cui risponde il dispositivo, separati da virgole",
+    "wrong_allowed_hosts_pattern": "Nomi di lettere latine, cifre, trattini e punti, separati da virgole",
+    "wrong_hostname_pattern": "Usa solo lettere latine, numeri e trattini",
     "serial_num": "Numero di serie",
     "power_title": "Alimentazione",
     "power_sub": "Alimentazione e uscita ausiliaria",
@@ -778,7 +865,9 @@ const updateInterface = () => {
     "support": "Supporto",
     "website": "Acquista dispositivi",
     "wrong_username_pattern": "Usa solo lettere latine, numeri, trattini e underscore",
-    "wrong_password_pattern": "Usa solo lettere latine, numeri, spazi e caratteri speciali",
+    "current_password": "Password attuale",
+    "current_password_hint": "Necessaria per cambiare il nome utente o la password",
+    "wrong_password_pattern": "Da 8 a 31 caratteri: lettere latine, numeri, spazi e caratteri speciali",
     "heap_info": "Heap lib(min)/tot",
     "kb": "KB",
     "psram_available": "{kb}",
@@ -793,6 +882,10 @@ const updateInterface = () => {
     "firmware": "Firmware",
     "hostname_label": "Name",
     "access_url_label": "Zugriffs-URL",
+    "allowed_hosts_label": "Zulässige Namen",
+    "allowed_hosts_hint": "Weitere Namen, auf die das Gerät antwortet, durch Kommas getrennt",
+    "wrong_allowed_hosts_pattern": "Namen aus lateinischen Buchstaben, Ziffern, Bindestrichen und Punkten, durch Kommas getrennt",
+    "wrong_hostname_pattern": "Nur lateinische Buchstaben, Zahlen und Bindestriche verwenden",
     "serial_num": "Seriennummer",
     "power_title": "Stromversorgung",
     "power_sub": "Versorgung und Hilfsausgang",
@@ -843,7 +936,9 @@ const updateInterface = () => {
     "support": "Support",
     "website": "Geräte kaufen",
     "wrong_username_pattern": "Nur lateinische Buchstaben, Zahlen, Bindestriche und Unterstriche verwenden",
-    "wrong_password_pattern": "Nur lateinische Buchstaben, Zahlen, Leerzeichen und Sonderzeichen verwenden",
+    "current_password": "Aktuelles Passwort",
+    "current_password_hint": "Erforderlich, um den Benutzernamen oder das Passwort zu ändern",
+    "wrong_password_pattern": "8 bis 31 Zeichen: lateinische Buchstaben, Zahlen, Leerzeichen und Sonderzeichen",
     "heap_info": "Heap frei(Min)/ges",
     "kb": "KB",
     "psram_available": "{kb}",

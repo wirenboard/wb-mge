@@ -729,6 +729,91 @@ void test_acceptor_registers_last_client_sock_on_admit(void)
     free(desc);
 }
 
+/* Servers that share a client pool (the gateway ports and the cache server): a server with room
+ * of its own still turns a client away while the pool is full, since every client costs a task
+ * and the device has memory for a limited number of them in all. */
+void test_acceptor_rejects_a_client_while_the_shared_pool_is_full(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_server_pool_t pool = {.max_clients = 2, .clients = 2};
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 4);
+    tcp_server_join_pool(desc, &pool);
+
+    TaskFunction_t acceptor = mock_xTaskCreate_data.pvTaskCode;
+    void *acceptor_args = mock_xTaskCreate_data.pvParameters;
+    mock_xTaskCreate_data.called = 0;
+    acceptor(acceptor_args);
+
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_xTaskCreate_data.called, "no receiver task while the pool is full");
+    TEST_ASSERT_EQUAL_UINT32(0, desc->active_connections);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, pool.clients, "a rejected client takes no place in the pool");
+
+    free(desc);
+}
+
+void test_shared_pool_place_is_taken_on_admit_and_given_back_when_the_client_leaves(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_server_pool_t pool = {.max_clients = 2, .clients = 1};
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 4);
+    tcp_server_join_pool(desc, &pool);
+
+    TaskFunction_t acceptor = mock_xTaskCreate_data.pvTaskCode;
+    void *acceptor_args = mock_xTaskCreate_data.pvParameters;
+    mock_xTaskCreate_data.called = 0;
+    acceptor(acceptor_args);
+
+    TEST_ASSERT_EQUAL(1, mock_xTaskCreate_data.called);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, pool.clients, "an admitted client takes a place in the pool");
+
+    /* The receiver task: the client closes the connection straight away. */
+    mock_recv_return_values[0] = 0;
+    mock_recv_return_count = 1;
+    mock_xTaskCreate_data.pvTaskCode(mock_xTaskCreate_data.pvParameters);
+
+    TEST_ASSERT_EQUAL_UINT32(0, desc->active_connections);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, pool.clients, "a client that left gives its place back");
+
+    free(desc);
+}
+
+/* A client admitted before its server joined the pool took no place there, so its leaving must
+ * not give one back: the count would wrap around and the pool would look full for good. */
+void test_client_admitted_before_the_server_joined_the_pool_gives_nothing_back(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_server_pool_t pool = {.max_clients = 2, .clients = 0};
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 4);
+
+    TaskFunction_t acceptor = mock_xTaskCreate_data.pvTaskCode;
+    void *acceptor_args = mock_xTaskCreate_data.pvParameters;
+    acceptor(acceptor_args);
+    tcp_server_join_pool(desc, &pool);
+
+    mock_recv_return_values[0] = 0;
+    mock_recv_return_count = 1;
+    mock_xTaskCreate_data.pvTaskCode(mock_xTaskCreate_data.pvParameters);
+
+    TEST_ASSERT_EQUAL_UINT32(0, pool.clients);
+
+    free(desc);
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
  * Section 7: connection lock and generation (C2 — serial→TCP send racing a close)
  *
@@ -1412,6 +1497,9 @@ int tcp_server_test(void)
     RUN_TEST(test_receiver_registers_last_client_sock_before_first_recv);
     RUN_TEST(test_receiver_registration_survives_silent_client);
     RUN_TEST(test_acceptor_rejection_does_not_touch_last_client_sock);
+    RUN_TEST(test_acceptor_rejects_a_client_while_the_shared_pool_is_full);
+    RUN_TEST(test_shared_pool_place_is_taken_on_admit_and_given_back_when_the_client_leaves);
+    RUN_TEST(test_client_admitted_before_the_server_joined_the_pool_gives_nothing_back);
     RUN_TEST(test_acceptor_registers_last_client_sock_on_admit);
 
     /* Section 7 — connection lock and generation (C2) */
