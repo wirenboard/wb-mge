@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: WB-MGE HTTP API
-  version: 1.0.0
+  version: 2.0.0
   description: >-
     Every endpoint, the static files of the web interface and the sniffer WebSocket included,
     answers only when the Host header is an IP address, the device hostname,

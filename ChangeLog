@@ -1,5 +1,5 @@
-2026-12-08 Ilia Skochilov <ilia.skochilov@wirenboard.com>
-    * version:  1.3.4
+2026-12-11 Ilia Skochilov <ilia.skochilov@wirenboard.com>
+    * version:  1.4.0
     * fix:      JSON in API requests and sniffer WebSocket messages is refused when nested deeper than 16 levels — a deeply nested request used to overflow the web server's stack and reboot the device
     * change:   a login request (POST /auth) larger than 256 bytes is refused with 400 before it is parsed
     * change:   the web interface, the HTTP API and the sniffer WebSocket answer only to the device's own names — an IP address, the hostname, <hostname>.local, localhost — and to the names in the new "Allowed names" setting on the System page (allowed_hosts); a request for any other name gets 421 with an explanation, so a web page that re-points its own name at the device can no longer drive it
