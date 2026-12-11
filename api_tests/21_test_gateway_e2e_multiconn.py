@@ -8,8 +8,8 @@ requests.
 Coverage:
 1. Two concurrent TCP clients each sending split frames — both get responses.
 2. Socket A's partial frame in the reassembly buffer does not corrupt socket B.
-3. 9th TCP client (beyond MBTCP_REASM_MAX_CONNS=8) falls back to single-pass
-   mode and still receives a valid response (no crash).
+3. The gateway admits at most 4 clients (TCP_SERVER_MODBUS_MAX_CLIENTS): all 4 get
+   responses, a 5th is closed at once, and a place freed by a client is taken again.
 """
 
 import qemu_ports
@@ -53,8 +53,8 @@ UART1_TCP_PORT = qemu_ports.UART1_TCP_PORT
 # Register value returned by the RTU slave for any register read.
 FAKE_VALUE = 0x1234
 
-# Maximum simultaneous reassembly slots in modbus_tcp.c (MBTCP_REASM_MAX_CONNS).
-MBTCP_MAX_CONNS = 8
+# Clients the gateway admits at once (TCP_SERVER_MODBUS_MAX_CLIENTS in tcp_server.h).
+GATEWAY_MAX_CLIENTS = 4
 
 # Timeout for opening TCP connections to the gateway.
 # 15s rides out a SYN drop in QEMU's emulated OpenETH (Linux retransmits at ~1s/~3s/~7s).
@@ -291,6 +291,36 @@ def test_gateway_multiconn_independent_buffers(gateway_slave):
         sock_b.close()
 
 
+def _request(sock, txid):
+    """One complete FC03 request; returns the response or raises."""
+    sock.settimeout(DATA_TIMEOUT)
+    sock.sendall(make_mbap_request(txid, 1, 0x03, 0, 1))
+    raw = recv_modbus_tcp_response(sock, time.monotonic() + DATA_TIMEOUT)
+    assert len(raw) >= 8, f"response too short: {raw.hex()!r}"
+    resp_txid, _, _ = struct.unpack('>HHH', raw[:6])
+    assert resp_txid == txid, f"TID mismatch: expected {txid}, got {resp_txid}"
+    assert not (raw[7] & 0x80), f"Modbus exception FC=0x{raw[7]:02X}"
+    return raw
+
+
+def _closed_by_server(sock, timeout_s=5.0):
+    """True when the server closes the connection without answering."""
+    sock.settimeout(timeout_s)
+    try:
+        return sock.recv(1) == b""
+    except (ConnectionResetError, BrokenPipeError):
+        return True
+    except socket.timeout:
+        return False
+
+
+def _connect():
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(GATEWAY_CONNECT_TIMEOUT)
+    s.connect((GATEWAY_HOST, GATEWAY_HOST_PORT))
+    return s
+
+
 @pytest.mark.qemu
 # 165 s, not 120 s: an item's pytest-timeout budget covers setup + call + TEARDOWN, and
 # module-scoped fixtures are torn down inside the LAST item of the module. This is that
@@ -300,60 +330,33 @@ def test_gateway_multiconn_independent_buffers(gateway_slave):
 # (built by conftest.build_gateway_fixture), so the conftest restore is the whole module
 # teardown. 120 s body + 45 s teardown allowance.
 @pytest.mark.timeout(165)
-def test_gateway_multiconn_table_exhaustion(gateway_slave):
-    """9th TCP client (beyond table limit of 8) falls back to single-pass mode; no crash.
+def test_gateway_multiconn_client_limit(gateway_slave):
+    """The gateway admits GATEWAY_MAX_CLIENTS clients; one more is closed, a freed place is reused.
 
-    Open MBTCP_MAX_CONNS+1 (= 9) simultaneous connections.  Send one complete
-    (unfragmented) request from each sequentially so the RTU bus is not
-    saturated.  The 9th connection has no reassembly slot (table full) so the
-    gateway falls back to separate_and_push_one_pass(), which handles complete
-    frames correctly.  All 9 clients must receive valid responses.
+    Every client holds a socket and a receiver task, and lwIP has about 14 sockets for the
+    web interface and all the servers together, so idle connections must not take them all.
     """
-    NUM_SOCKETS = MBTCP_MAX_CONNS + 1   # 9 sockets — one beyond table limit
     sockets = []
-    responses = {}
     try:
-        # Open all connections before sending any requests.
-        # Stagger by ~50 ms each so 9 SYNs don't hit the emulated OpenETH in the same
-        # tick — without this the RX buffer occasionally overflows and a SYN gets dropped.
-        for i in range(NUM_SOCKETS):
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(GATEWAY_CONNECT_TIMEOUT)
-            s.connect((GATEWAY_HOST, GATEWAY_HOST_PORT))
-            sockets.append(s)
+        # Stagger the SYNs so they do not hit the emulated OpenETH in the same tick.
+        for _ in range(GATEWAY_MAX_CLIENTS):
+            sockets.append(_connect())
             time.sleep(0.05)
 
-        # Send and receive sequentially to avoid overwhelming the RTU bus
+        extra = _connect()       # the TCP handshake is lwIP's; the gateway then closes it
+        try:
+            assert _closed_by_server(extra), "a client beyond the limit must be closed at once"
+        finally:
+            extra.close()
+
         for i, s in enumerate(sockets):
-            txid = 400 + i
-            req = make_mbap_request(txid, 1, 0x03, 0, 1)
-            # Re-arm for the data phase — see the DATA_TIMEOUT comment at the top of
-            # the module.
-            s.settimeout(DATA_TIMEOUT)
-            s.sendall(req)
-            deadline = time.monotonic() + DATA_TIMEOUT
-            try:
-                resp = recv_modbus_tcp_response(s, deadline)
-                responses[i] = {"raw": resp, "txid": txid, "error": None}
-            except Exception as exc:
-                responses[i] = {"raw": b"", "txid": txid, "error": str(exc)}
+            _request(s, 400 + i)
 
-        # Verify all responses are valid
-        for i in range(NUM_SOCKETS):
-            r = responses[i]
-            assert r["error"] is None, f"Socket {i} error: {r['error']}"
-            raw = r["raw"]
-            assert len(raw) >= 8, f"Socket {i}: response too short: {raw.hex()!r}"
-            resp_txid, _, _ = struct.unpack('>HHH', raw[:6])
-            assert resp_txid == r["txid"], \
-                f"Socket {i}: TID mismatch: expected {r['txid']}, got {resp_txid}"
-            assert not (raw[7] & 0x80), \
-                f"Socket {i}: Modbus exception FC=0x{raw[7]:02X}"
-        print(
-            f"✓ Table exhaustion: all {NUM_SOCKETS} clients "
-            f"(including the 9th fallback) responded correctly"
-        )
-
+        sockets.pop(0).close()
+        time.sleep(0.5)          # let the receiver task see the close and free the place
+        sockets.append(_connect())
+        _request(sockets[-1], 450)
+        print(f"✓ Client limit: {GATEWAY_MAX_CLIENTS} served, one more closed, a freed place reused")
     finally:
         for s in sockets:
             try:

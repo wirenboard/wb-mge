@@ -255,8 +255,8 @@ typedef struct {
 // lwIP hands a number out again only once the socket holding it has been closed, and every
 // client-socket close in this module goes through retire_client_conn(), which bumps. A bump
 // here would therefore invalidate nothing that the retire does not already invalidate — it
-// would only add false negatives, and on the uncapped gateway (max_connections == 0, many
-// masters sharing one descriptor) those are paid for in real traffic: any stranger merely
+// would only add false negatives, and on the multi-client gateway (several masters sharing
+// one descriptor) those are paid for in real traffic: any stranger merely
 // connecting would drop the in-flight reply of every other master on the port.
 static void register_client_conn(tcp_desc_t *desc, int client_sock)
 {
@@ -288,7 +288,7 @@ static void retire_client_conn(tcp_desc_t *desc, int client_sock)
 {
     tcp_desc_conn_lock_acquire(desc, portMAX_DELAY);
     // Only clear when the retiring socket is still the one we would reply to: on an
-    // uncapped server another client may already have taken the slot.
+    // multi-client server another client may already have taken the slot.
     if (desc->last_client_sock == client_sock) {
         desc->last_client_sock = -1;
     }
@@ -408,11 +408,11 @@ static void run_receiver(tcp_desc_t *desc, int client_sock)
             // server this is a no-op: the acceptor and the entry registration above
             // already point at this socket.
             //
-            // It does NOT give an uncapped server (max_connections == 0) a "last sender
+            // It does NOT give a multi-client server (max_connections > 1) a "last sender
             // wins" field: the acceptor re-registers on every admit, so a client that
             // merely connects overwrites the socket of one that is actively sending.
             // Kept as defensive bookkeeping only — it kicks the field back to a socket
-            // known to be alive and talking. No uncapped consumer reads it today; one
+            // known to be alive and talking. No multi-client consumer reads it today; one
             // that needed a reliable peer identity would have to be given real
             // synchronisation, not this line.
             //
@@ -601,8 +601,9 @@ static void tcp_server_task(void *pvParameters)
         // Enforce the per-server connection cap by rejecting the newcomer and keeping
         // the client already being served. The transparent bridge uses
         // max_connections == 1, so this keeps one master on the serial line instead of
-        // letting a second one in. modbus/cache use max_connections == 0 (no cap), so
-        // this branch never fires for them.
+        // letting a second one in. The Modbus servers (gateway, cache) take up to
+        // TCP_SERVER_MODBUS_MAX_CLIENTS, so that idle connections cannot take every lwIP
+        // socket the web interface needs too.
         if (desc->max_connections != 0 && desc->active_connections >= desc->max_connections) {
             ESP_LOGI(TAG, "Port %d: connection limit reached, rejecting new client", desc->port);
             // Retire rather than plain close: this fd was never registered, so nothing can
@@ -873,9 +874,9 @@ esp_err_t tcp_server_send_to_captured_client(tcp_desc_t *desc, int client_sock,
 
     esp_err_t err;
     int send_errno = 0;
-    // What this compares is DESCRIPTOR-WIDE, and on an uncapped server that is weaker than
+    // What this compares is DESCRIPTOR-WIDE, and on a multi-client server that is weaker than
     // it looks. conn_generation counts retirements on the whole descriptor, not on one
-    // connection, so on the modbus_tcp gateway (max_connections == 0, many simultaneous
+    // connection, so on the modbus_tcp gateway (max_connections > 1, several simultaneous
     // masters on one port) the test does not mean "is this still the same connection?" but
     // "has no connection at all been retired since the capture?".
     //

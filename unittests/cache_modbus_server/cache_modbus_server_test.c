@@ -50,6 +50,7 @@ void mock_tcp_server_reset(void);
 /* Public API exercised by the persist-1 idempotency tests — declared here to
  * avoid pulling the full public header's includes into the host test. */
 esp_err_t cache_modbus_server_init(int port);
+tcp_desc_t *mock_tcp_server_desc(void);
 esp_err_t cache_modbus_server_deinit(void);
 int       cache_modbus_server_get_port(void);
 
@@ -640,6 +641,21 @@ void test_cache_modbus_server_init_idempotent_same_port(void)
         "same-port re-init must not tear down the running instance");
     TEST_ASSERT_EQUAL_INT(502, cache_modbus_server_get_port());
 
+    cache_modbus_server_deinit();
+}
+
+/* ---- CMS-U-INIT-3: the cache server takes a limited number of clients ---- */
+
+/* Every client holds a socket and a receiver task, and lwIP has about 14 sockets for the web
+ * interface and all the servers together: without a cap idle connections take them all. */
+void test_cache_modbus_server_takes_a_limited_number_of_clients(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "CMS-U-INIT-3: the cache server admits at most 4 clients");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, cache_modbus_server_init(504));
+    TEST_ASSERT_EQUAL_UINT32(4, mock_tcp_server_desc()->max_connections);
     cache_modbus_server_deinit();
 }
 
@@ -2156,6 +2172,7 @@ int main(void)
     RUN_TEST(test_build_register_response_mid_block_stale);
     RUN_TEST(test_build_response_count_guard);
     RUN_TEST(test_cache_modbus_server_init_idempotent_same_port);
+    RUN_TEST(test_cache_modbus_server_takes_a_limited_number_of_clients);
     RUN_TEST(test_cache_modbus_server_init_port_change_restarts);
     RUN_TEST(test_build_coil_response_not_found);
     RUN_TEST(test_build_coil_response_stale);

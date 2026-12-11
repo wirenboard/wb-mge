@@ -887,6 +887,28 @@ void test_failed_task_create_clears_module_context(void)
         "ctx->event_group must not survive the failure pointing at the deleted event group");
 }
 
+/* ---- MBTCP-U-037: the gateway takes a limited number of clients -------------------- */
+/* Every client holds a socket and a receiver task, and lwIP has about 14 sockets for the web
+ * interface and all the servers together: without a cap idle connections take them all. */
+void test_gateway_takes_a_limited_number_of_clients(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "MBTCP-U-037: the gateway port admits at most 4 clients");
+    LOG_MESSAGE();
+
+    arrange_init_port_mocks();
+    serial_config_t cfg        = make_serial_config();
+    serial_desc_t  *serial_out = NULL;
+    tcp_desc_t     *tcp_out    = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, modbus_tcp_init_port(0, &cfg, BRIDGE_MODE_SERVER, 502, 0, &serial_out, &tcp_out));
+
+    TEST_ASSERT_EQUAL_UINT32(4, s_init_tcp_desc.max_connections);
+    TEST_ASSERT_TRUE_MESSAGE(s_init_tcp_desc.max_connections <= MBTCP_REASM_MAX_CONNS,
+        "every admitted client must get a reassembly slot");
+    modbus_tcp_deinit_port(0);
+}
+
 /* ---- MBTCP-U-034: nothing resolves to the context a failed init left behind --------- */
 /* The invariant the caller cares about, stated in the terms the bug appears in: after a
  * failed init, the addresses that port used must not resolve to anything.
@@ -1075,6 +1097,7 @@ int main(void)
 
 
     RUN_TEST(test_push_single_complete_frame);
+    RUN_TEST(test_gateway_takes_a_limited_number_of_clients);
     RUN_TEST(test_push_split_frame_two_calls);
     RUN_TEST(test_push_two_coalesced_frames);
     RUN_TEST(test_push_one_and_half_frames);

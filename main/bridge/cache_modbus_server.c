@@ -429,6 +429,7 @@ esp_err_t cache_modbus_server_init(int port)
     }
     s_port = port;
     s_tcp_desc->close_handler = on_conn_close;   /* free reassembly slot on close */
+    tcp_server_set_max_connections(s_tcp_desc, TCP_SERVER_MODBUS_MAX_CLIENTS);
     return ESP_OK;
 }
 
