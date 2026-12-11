@@ -232,14 +232,14 @@ static void process_data_from_serial(serial_desc_t *desc, uint8_t *data, size_t 
 /* Identity of the connection a batch of received bytes came from, carried into the
  * reassembler callback so every frame it produces is queued with that identity.
  * A stack local of the receive handler, never shared: the gateway takes several clients
- * (TCP_SERVER_MODBUS_MAX_CLIENTS), so several receiver tasks feed the same port concurrently
+ * (MODBUS_TCP_MAX_CLIENTS), so several receiver tasks feed the same port concurrently
  * and a context field would be raced between them. */
 typedef struct {
     mb_tcp_task_ctx_t *ctx;
     uint32_t conn_generation;
 } mb_tcp_push_ctx_t;
 
-_Static_assert(TCP_SERVER_MODBUS_MAX_CLIENTS <= MBTCP_REASM_MAX_CONNS,
+_Static_assert(MODBUS_TCP_MAX_CLIENTS <= MBTCP_REASM_MAX_CONNS,
                "every client the gateway admits gets a reassembly slot");
 
 /* Single-pass frame separation — used as fallback when the reassembly table is full.
@@ -701,7 +701,7 @@ esp_err_t modbus_tcp_init_port(unsigned index, serial_config_t *config,
     }
 
     (*tcp_desc)->close_handler = on_tcp_conn_close;
-    tcp_server_set_max_connections(*tcp_desc, TCP_SERVER_MODBUS_MAX_CLIENTS);
+    tcp_server_set_max_connections(*tcp_desc, MODBUS_TCP_MAX_CLIENTS);
 
     ctx->index = index;
     ctx->serial_desc = *serial_desc;

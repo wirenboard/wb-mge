@@ -601,9 +601,9 @@ static void tcp_server_task(void *pvParameters)
         // Enforce the per-server connection cap by rejecting the newcomer and keeping
         // the client already being served. The transparent bridge uses
         // max_connections == 1, so this keeps one master on the serial line instead of
-        // letting a second one in. The Modbus servers (gateway, cache) take up to
-        // TCP_SERVER_MODBUS_MAX_CLIENTS, so that idle connections cannot take every lwIP
-        // socket the web interface needs too.
+        // letting a second one in. The Modbus servers take a few each (MODBUS_TCP_MAX_CLIENTS,
+        // CACHE_MODBUS_SERVER_MAX_CLIENTS), so that idle connections cannot take the lwIP
+        // sockets the web interface needs.
         if (desc->max_connections != 0 && desc->active_connections >= desc->max_connections) {
             ESP_LOGI(TAG, "Port %d: connection limit reached, rejecting new client", desc->port);
             // Retire rather than plain close: this fd was never registered, so nothing can

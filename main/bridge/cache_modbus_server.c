@@ -25,6 +25,9 @@ static tcp_desc_t *s_tcp_desc = NULL;
 /* TCP port the server is currently listening on; 0 if not initialized */
 static int s_port = 0;
 
+_Static_assert(CACHE_MODBUS_SERVER_MAX_CLIENTS <= MBTCP_REASM_MAX_CONNS,
+               "every client the cache server admits gets a reassembly slot");
+
 /* ---- Modbus exception codes (aliases of the canonical modbus_helpers set) - */
 
 #define MB_EX_ILLEGAL_FUNCTION   MODBUS_EXC_ILLEGAL_FUNCTION
@@ -429,7 +432,7 @@ esp_err_t cache_modbus_server_init(int port)
     }
     s_port = port;
     s_tcp_desc->close_handler = on_conn_close;   /* free reassembly slot on close */
-    tcp_server_set_max_connections(s_tcp_desc, TCP_SERVER_MODBUS_MAX_CLIENTS);
+    tcp_server_set_max_connections(s_tcp_desc, CACHE_MODBUS_SERVER_MAX_CLIENTS);
     return ESP_OK;
 }
 

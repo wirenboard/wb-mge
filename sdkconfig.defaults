@@ -26,17 +26,21 @@ CONFIG_FREERTOS_HZ=500
 #
 # LWIP
 #
-# Socket budget. The pool has to cover, concurrently:
-#   - httpd: MAX_OPEN_SOCKETS = 12 client sockets (main/http_server.c) + its listen socket
-#   - the two bridge TCP servers: a listen socket each, plus their client sockets
-#   - the cache Modbus TCP server: listen + client sockets
-#   - the WebSocket sniffer stream
-#   - system users: mDNS (IPv4 + IPv6), DHCP, etc.
-# httpd alone can take 13 of them, so 15 leaves nothing for the bridges and the
-# cache server, and the loser of the race gets an ESP_FAIL it cannot distinguish
-# from a busy port (see the comment in main/settings_update.c). 20 is the value
-# the QEMU test runs have been using.
-CONFIG_LWIP_MAX_SOCKETS=20
+# Socket budget, checked at compile time in main/main.c. It covers, at once:
+#   - 6 sockets the firmware always holds: three of the web server (listen, and the two
+#     UDP sockets of its control channel), the TCP server or client of each RS-485 port,
+#     the cache server's listen socket;
+#   - 16 Modbus TCP clients: 4 on each gateway port (MODBUS_TCP_MAX_CLIENTS) and 8 on
+#     the cache server (CACHE_MODBUS_SERVER_MAX_CLIENTS);
+#   - 12 web clients (HTTP_SERVER_MAX_OPEN_SOCKETS): at its limit the web server closes
+#     the least recently used one before it accepts a new client;
+#   - 1 client a Modbus server has taken over its limit only to close it.
+# So Modbus clients cannot take the sockets the web interface needs. mDNS and DHCP use
+# raw lwIP and need no sockets. Change sdkconfig.qemu.extra together with this.
+CONFIG_LWIP_MAX_SOCKETS=35
+# TCP connections other than listening ones: 16 + 12, one on its way in (lwIP opens it
+# before the server accepts) and room for closing ones.
+CONFIG_LWIP_MAX_ACTIVE_TCP=32
 CONFIG_LWIP_STATS=y
 
 # Task Watchdog Timer panic on timeout (reset system)

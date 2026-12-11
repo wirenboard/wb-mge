@@ -7,12 +7,6 @@
 
 esp_err_t tcp_server_init(int port, tcp_receive_handler_t tcps_receive_handler, tcp_desc_t **out_desc);
 void tcp_server_set_max_connections(tcp_desc_t *desc, uint32_t max_connections);
-
-// How many clients a Modbus TCP server, the gateway (502/503) or the cache server (504), takes at
-// once. Every client holds a socket and a receiver task, and lwIP has about 14 sockets for the web
-// interface and all the servers together, so without a cap idle connections would take them all.
-// Enough for two or three masters and a reconnect.
-#define TCP_SERVER_MODBUS_MAX_CLIENTS 4
 /* Send on a socket the caller owns — i.e. from the per-connection receiver task, which is
  * the task that closes that socket and only does so after the receive handler returns.
  * Any other caller must use one of the two functions below: sampling a socket and passing

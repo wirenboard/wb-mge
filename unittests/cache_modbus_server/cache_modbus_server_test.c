@@ -646,16 +646,16 @@ void test_cache_modbus_server_init_idempotent_same_port(void)
 
 /* ---- CMS-U-INIT-3: the cache server takes a limited number of clients ---- */
 
-/* Every client holds a socket and a receiver task, and lwIP has about 14 sockets for the web
- * interface and all the servers together: without a cap idle connections take them all. */
+/* Every client holds a socket and a receiver task, so the number is capped; the cache server answers
+ * from memory and serves more masters at once than a gateway port does. */
 void test_cache_modbus_server_takes_a_limited_number_of_clients(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "CMS-U-INIT-3: the cache server admits at most 4 clients");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "CMS-U-INIT-3: the cache server admits at most 8 clients");
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL_INT(ESP_OK, cache_modbus_server_init(504));
-    TEST_ASSERT_EQUAL_UINT32(4, mock_tcp_server_desc()->max_connections);
+    TEST_ASSERT_EQUAL_UINT32(8, mock_tcp_server_desc()->max_connections);
     cache_modbus_server_deinit();
 }
 

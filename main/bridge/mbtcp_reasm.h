@@ -23,9 +23,9 @@
 
 /* Maximum concurrent TCP clients tracked per reassembler.
  *
- * The Modbus TCP gateway ports and the cache server admit at most
- * TCP_SERVER_MODBUS_MAX_CLIENTS clients (tcp_server.h), no more than this, so every admitted
- * client gets a slot. Running out is still handled: feed() returns MBTCP_REASM_NO_SLOT and
+ * The Modbus TCP gateway ports and the cache server admit no more clients than this
+ * (MODBUS_TCP_MAX_CLIENTS, CACHE_MODBUS_SERVER_MAX_CLIENTS; both are checked against it), so
+ * every admitted client gets a slot. Running out is still handled: feed() returns MBTCP_REASM_NO_SLOT and
  * the caller falls back to parsing the recv() buffer unbuffered — a frame that arrives
  * whole still works, one split across recvs on that connection does not. The condition
  * is counted (slot_exhausted / mbtcp_reasm_slot_exhausted()). */

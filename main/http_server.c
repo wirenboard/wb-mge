@@ -24,7 +24,6 @@
 
 #define MAX_URI_HANDLERS                    40          // Headroom for all endpoints (incl. per-port mode/send/cache handlers)
 #define STACK_SIZE                          (1024 * 6)
-#define MAX_OPEN_SOCKETS                    12          // Increased to allow simultaneous connections from at least 2-3 devices
 // The four browser security headers below plus at most four of a handler's own (Content-Encoding,
 // ETag, Cache-Control, Set-Cookie or Content-Disposition), with room to spare.
 #define MAX_RESP_HEADERS                    12
@@ -533,7 +532,7 @@ esp_err_t http_server_init_port(uint16_t port)
     memcpy(&httpd_current_config, &httpd_default_config, sizeof(httpd_current_config));
     httpd_current_config.max_uri_handlers = MAX_URI_HANDLERS;
     httpd_current_config.stack_size = STACK_SIZE;
-    httpd_current_config.max_open_sockets = MAX_OPEN_SOCKETS;
+    httpd_current_config.max_open_sockets = HTTP_SERVER_MAX_OPEN_SOCKETS;
     httpd_current_config.max_resp_headers = MAX_RESP_HEADERS;
     httpd_current_config.server_port = port;
     httpd_current_config.recv_wait_timeout = HTTP_RECV_WAIT_TIMEOUT_S;

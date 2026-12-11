@@ -665,9 +665,12 @@ recently to take a new client, so clients that went away without closing, or one
 their connection, cannot lock everybody out of the web interface; the sniffer page reconnects its
 WebSocket by itself. A reply that a client does not read is given up after 5 s.
 
-The Modbus TCP gateway (502/503) and the cache server (504) take at most 4 clients each: every
-client holds a socket, and the device has about 14 for the web interface and all the servers
-together. A fifth client is disconnected at once; the place is free again once a client leaves.
+The Modbus TCP gateway takes at most 4 clients on each of its ports (502, 503), the cache server
+(504) at most 8: every client holds a socket and a task of its own. A client beyond the limit is
+disconnected at once; the place is free again once a client leaves. The device has sockets for
+every Modbus place and every web server connection at once, so with all Modbus places taken the
+web interface still answers. `main/main.c` checks that budget at compile time against
+`CONFIG_LWIP_MAX_SOCKETS` and `CONFIG_LWIP_MAX_ACTIVE_TCP`.
 
 ## Wi-Fi Access Point Password
 

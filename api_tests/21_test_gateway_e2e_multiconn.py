@@ -8,7 +8,7 @@ requests.
 Coverage:
 1. Two concurrent TCP clients each sending split frames — both get responses.
 2. Socket A's partial frame in the reassembly buffer does not corrupt socket B.
-3. The gateway admits at most 4 clients (TCP_SERVER_MODBUS_MAX_CLIENTS): all 4 get
+3. The gateway admits at most 4 clients (MODBUS_TCP_MAX_CLIENTS): all 4 get
    responses, a 5th is closed at once, and a place freed by a client is taken again.
 """
 
@@ -53,7 +53,7 @@ UART1_TCP_PORT = qemu_ports.UART1_TCP_PORT
 # Register value returned by the RTU slave for any register read.
 FAKE_VALUE = 0x1234
 
-# Clients the gateway admits at once (TCP_SERVER_MODBUS_MAX_CLIENTS in tcp_server.h).
+# Clients the gateway admits at once (MODBUS_TCP_MAX_CLIENTS in modbus_tcp.h).
 GATEWAY_MAX_CLIENTS = 4
 
 # Timeout for opening TCP connections to the gateway.

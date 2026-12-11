@@ -254,7 +254,7 @@ void test_http_server_config_parameters(void)
     );
 
     TEST_ASSERT_EQUAL_UINT16_MESSAGE(
-        MAX_OPEN_SOCKETS,
+        HTTP_SERVER_MAX_OPEN_SOCKETS,
         mock_captured_config.max_open_sockets,
         "max_open_sockets should be set to the default value"
     );
