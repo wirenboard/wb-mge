@@ -648,8 +648,9 @@ seconds are left. A successful login clears the count.
 A login opens a session: the `session_id` cookie with a random 128-bit id. Up to 10 sessions live at
 once. A session ends a day after the login, on logout, when the login or the password is changed
 (every session except the one that changed them) and on a factory reset of the settings (every
-session). Sessions survive a reboot command and a firmware update, not a power loss. Dropping
-sessions also closes the sniffer WebSocket.
+session). Sessions survive a reboot command and a firmware update, not a power loss. The sniffer
+WebSocket is closed when the session it was opened with ends: at once on a logout or when sessions
+are dropped, within 30 s once its day is over.
 
 ## Wi-Fi Access Point Password
 

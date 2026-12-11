@@ -3,11 +3,19 @@
 #include <esp_http_server.h>
 #include <esp_err.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 // Largest POST /auth body accepted. Login and password are at most 31 characters each
 // (setting_validators.c), so even with every quote and backslash escaped the request stays near
 // 115 bytes; the margin covers whitespace. Anything larger is refused before it is parsed.
 #define AUTH_LOGIN_MAX_BODY_LEN     256
+
+#define AUTH_SESSION_ID_LEN         16          // 128 random bits
+
+// A session id. All zero marks no session: a generated id is never all zero.
+typedef struct {
+    uint8_t bytes[AUTH_SESSION_ID_LEN];
+} auth_session_id_t;
 
 esp_err_t auth_init(void);
 
@@ -37,8 +45,17 @@ typedef enum {
 auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const char *current_pass,
                                                        uint32_t *wait_seconds);
 
-// Called after sessions were dropped, outside the module's lock: whatever was opened by a session
-// that may be gone (the sniffer WebSocket) is closed there.
+// The session the request comes with, all zero when it carries none: for whoever keeps something
+// open on it (the sniffer WebSocket) and has to learn later whether it has ended.
+void auth_request_session(httpd_req_t *req, auth_session_id_t *id);
+
+// Whether the session has not ended: by a logout, a day after its login, pushed out by newer logins
+// or dropped below.
+bool auth_session_is_alive(const auth_session_id_t *id);
+
+// Called after a logout and after sessions were dropped, outside the module's lock: whatever was
+// opened by a session that may be gone (the sniffer WebSocket) is closed there. A session that ends
+// by itself, a day after its login, calls nothing: auth_session_is_alive() is the way to learn of it.
 typedef void (*auth_sessions_dropped_hook_t)(void);
 
 void auth_set_sessions_dropped_hook(auth_sessions_dropped_hook_t hook);

@@ -40,6 +40,9 @@ static const char *TAG = "sniffer";
 #define SNIFFER_RESP_TIMEOUT_MS 200
 #define SNIFFER_WS_TASK_STACK   (1024 * 5)
 #define SNIFFER_WS_TASK_PRIO    3
+// How often the session of the WS client is checked: a session ends by itself a day after its
+// login, and nothing tells the sniffer then.
+#define SNIFFER_SESSION_CHECK_US    (30ULL * 1000 * 1000)
 
 /* sniff_packet_t, pdu_direction_t and sniff_state_t are declared in sniffer.h —
  * one definition shared by the production and the unit-test builds. */
@@ -68,6 +71,13 @@ static QueueHandle_t sniff_queue;
 static int ws_client_fd = -1;
 static httpd_handle_t ws_server = NULL;
 static SemaphoreHandle_t ws_mutex = NULL;
+// The session the WS client opened the WebSocket with; set together with ws_client_fd, under ws_mutex.
+static auth_session_id_t ws_session;
+static esp_timer_handle_t session_check_timer = NULL;
+
+static void sniffer_close_client_of_ended_session(void);
+static void session_check_work(void *arg);
+static void session_check_timer_cb(void *arg);
 static uint32_t packet_counter = 0;
 
 /*
@@ -1063,6 +1073,8 @@ SNIFFER_STATIC esp_err_t sniffer_ws_handler(httpd_req_t *req)
             httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
             return ESP_OK;
         }
+        auth_session_id_t session;
+        auth_request_session(req, &session);
         /* The sniffer has a single client slot. Remember the client we are about to
          * evict so its httpd session can be closed below: overwriting ws_client_fd
          * alone drops our reference but leaves the old session open forever. With
@@ -1076,6 +1088,7 @@ SNIFFER_STATIC esp_err_t sniffer_ws_handler(httpd_req_t *req)
         httpd_handle_t old_srv = ws_server;
         ws_server    = req->handle;
         ws_client_fd = httpd_req_to_sockfd(req);
+        ws_session   = session;
         int new_fd   = ws_client_fd; // capture under mutex to avoid race in log
         xSemaphoreGive(ws_mutex);
 
@@ -1193,6 +1206,11 @@ static const httpd_uri_t sniffer_status_uri = {
  * torn down exactly once and a later sniffer_init() starts from a clean slate. */
 static void sniffer_init_cleanup(void)
 {
+    if (session_check_timer) {
+        (void)esp_timer_stop(session_check_timer);
+        (void)esp_timer_delete(session_check_timer);
+        session_check_timer = NULL;
+    }
     for (unsigned i = 0; i < BRIDGES_COUNT; i++) {
         if (sniff_ctx[i].resp_timer) {
             xTimerDelete(sniff_ctx[i].resp_timer, 0);
@@ -1252,7 +1270,20 @@ esp_err_t sniffer_init(void)
         return ESP_FAIL;
     }
 
-    auth_set_sessions_dropped_hook(sniffer_close_client);
+    const esp_timer_create_args_t session_check_args = {
+        .callback        = session_check_timer_cb,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name            = "sniff_session",
+    };
+    if ((esp_timer_create(&session_check_args, &session_check_timer) != ESP_OK) ||
+        (esp_timer_start_periodic(session_check_timer, SNIFFER_SESSION_CHECK_US) != ESP_OK))
+    {
+        ESP_LOGE(TAG, "Failed to start the session check");
+        sniffer_init_cleanup();
+        return ESP_ERR_NO_MEM;
+    }
+
+    auth_set_sessions_dropped_hook(sniffer_close_client_of_ended_session);
 
     ESP_LOGI(TAG, "Sniffer initialized");
     return ESP_OK;
@@ -1275,6 +1306,45 @@ void sniffer_close_client(void)
     if ((fd >= 0) && (srv != NULL) && (httpd_ws_get_fd_info(srv, fd) == HTTPD_WS_CLIENT_WEBSOCKET)) {
         ESP_LOGI(TAG, "Closing the WS client fd=%d", fd);
         httpd_sess_trigger_close(srv, fd);
+    }
+}
+
+// Runs in the server task: auth calls it after a logout or after dropping sessions, and
+// session_check_timer_cb() queues it there. The handshake runs in that task too, so no new client
+// can take the slot between the check and the close.
+static void sniffer_close_client_of_ended_session(void)
+{
+    if (ws_mutex == NULL) {
+        return;
+    }
+
+    xSemaphoreTake(ws_mutex, portMAX_DELAY);
+    int fd = ws_client_fd;
+    auth_session_id_t session = ws_session;
+    xSemaphoreGive(ws_mutex);
+
+    if ((fd < 0) || auth_session_is_alive(&session)) {
+        return;
+    }
+    ESP_LOGI(TAG, "The session of the WS client has ended");
+    sniffer_close_client();
+}
+
+static void session_check_work(void *arg)
+{
+    (void)arg;
+    sniffer_close_client_of_ended_session();
+}
+
+// Runs in the esp_timer task, which must not wait for ws_mutex or for auth, so the check itself
+// is queued to the server task. The two word-sized reads need no lock: a stale value only moves
+// the check to the next period.
+static void session_check_timer_cb(void *arg)
+{
+    (void)arg;
+    httpd_handle_t srv = ws_server;
+    if ((srv != NULL) && (ws_client_fd >= 0)) {
+        (void)httpd_queue_work(srv, session_check_work, NULL);
     }
 }
 

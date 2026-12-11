@@ -34,8 +34,24 @@ const char *mock_httpd_resp_set_status_last   = NULL;
 int  mock_httpd_resp_send_called       = 0;
 char mock_httpd_resp_send_last_body[128] = {0};
 
+/* ---- httpd_queue_work state ---- */
+int             mock_httpd_queue_work_called = 0;
+httpd_work_fn_t mock_httpd_queue_work_fn     = NULL;
+
+esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *arg)
+{
+    (void)handle;
+    (void)arg;
+    mock_httpd_queue_work_called++;
+    mock_httpd_queue_work_fn = work;
+    return ESP_OK;
+}
+
 void mock_esp_http_server_reset(void)
 {
+    mock_httpd_queue_work_called = 0;
+    mock_httpd_queue_work_fn     = NULL;
+
     mock_httpd_ws_get_fd_info_return = HTTPD_WS_CLIENT_WEBSOCKET;
     mock_httpd_ws_get_fd_info_called  = 0;
     mock_httpd_ws_get_fd_info_last_fd = -1;

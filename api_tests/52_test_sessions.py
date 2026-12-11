@@ -9,8 +9,10 @@ on logout, when ten newer logins push it out, and when the sessions are dropped:
   nothing;
 - a factory reset of the settings ends every session, the caller's too.
 
-The sniffer WebSocket checks the session only when it is opened, so dropping sessions also closes
-it: a stolen session must not keep watching the bus after the owner changed the password.
+The sniffer WebSocket checks the session only when it is opened, so the device closes it once that
+session ends: a stolen or forgotten session must not keep watching the bus after the owner logged
+out or changed the password. A session that runs out after a day is caught within 30 s (host unit
+tests).
 """
 
 import re
@@ -149,3 +151,24 @@ def test_password_change_closes_the_sniffer_websocket(api):
         except Exception:
             pass
         _restore_factory_credentials(api, snapshot)
+
+
+def test_logout_closes_the_sniffer_websocket_of_that_session_only(api):
+    mine = _login(api)
+    other = _login(api)
+    ws = _open_sniffer_ws(api, mine)
+    try:
+        assert not _closed_by_server(ws, 2), "the WebSocket must be open before the logout"
+
+        resp = other.post(f"{api.base_url}/logout", timeout=10)
+        assert resp.status_code == 200, resp.text
+        assert not _closed_by_server(ws, 3), "another session's logout must leave it open"
+
+        resp = mine.post(f"{api.base_url}/logout", timeout=10)
+        assert resp.status_code == 200, resp.text
+        assert _closed_by_server(ws, 15), "the WebSocket of a logged-out session must be closed"
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass

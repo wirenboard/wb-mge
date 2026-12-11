@@ -16,7 +16,6 @@
 
 #define MAX_SESSIONS            10
 #define AUTH_US_PER_MS          1000
-#define AUTH_SESSION_ID_LEN     16                  // 128 random bits
 #define AUTH_SESSION_ID_HEX_LEN (AUTH_SESSION_ID_LEN * 2)
 #define AUTH_SESSION_LIFETIME_MS (24LL * 60 * 60 * 1000)
 #define AUTH_COOKIE_NAME        "session_id"
@@ -28,11 +27,6 @@
 #define AUTH_HEX_DIGIT_BITS     4
 #define AUTH_HEX_DIGIT_MASK     0x0F
 
-
-// An all-zero id marks a free slot; a generated id is never all zero.
-typedef struct {
-    uint8_t bytes[AUTH_SESSION_ID_LEN];
-} auth_session_id_t;
 
 typedef struct {
     auth_session_id_t ids[MAX_SESSIONS];
@@ -454,15 +448,20 @@ esp_err_t auth_logout_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "Logout request received");
 
     auth_session_id_t session_id = {0};
+    bool removed = false;
     if (get_session_id_from_cookie(req, &session_id)) {
         session_lock();
         int slot = find_session(&session_id);
         if (slot >= 0) {
             remove_session_at(slot);
+            removed = true;
         }
         session_unlock();
     } else {
         ESP_LOGW(TAG, "Session ID cookie not found, skipping logout");
+    }
+    if (removed && (sessions_dropped_hook != NULL)) {
+        sessions_dropped_hook();
     }
 
     cJSON *response_json = cJSON_CreateObject();
@@ -521,6 +520,22 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
     }
     session_unlock();
     return result;
+}
+
+void auth_request_session(httpd_req_t *req, auth_session_id_t *id)
+{
+    (void)get_session_id_from_cookie(req, id);
+}
+
+bool auth_session_is_alive(const auth_session_id_t *id)
+{
+    if (session_mutex == NULL) {
+        return false;
+    }
+    session_lock();
+    bool alive = session_is_valid(id);
+    session_unlock();
+    return alive;
 }
 
 void auth_set_sessions_dropped_hook(auth_sessions_dropped_hook_t hook)

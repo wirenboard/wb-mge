@@ -456,6 +456,66 @@ static void count_hook_call(void)
     hook_calls++;
 }
 
+// Whoever keeps something open on a session (the sniffer WebSocket) learns this way when it ends.
+void test_auth_session_of_a_request_lives_until_logout(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a kept session id is alive until the logout");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    auth_set_sessions_dropped_hook(count_hook_call);
+    session_cookie_t session = login_and_get_session();
+    session_cookie_t other = login_and_get_session();
+
+    auth_session_id_t id;
+    use_session(&session);
+    auth_request_session(&req, &id);
+    TEST_ASSERT_TRUE(auth_session_is_alive(&id));
+
+    use_session(&other);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_logout_handler(&req));
+    TEST_ASSERT_TRUE_MESSAGE(auth_session_is_alive(&id), "another session's logout leaves it be");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, hook_calls, "whoever keeps a session must hear of a logout");
+
+    use_session(&session);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_logout_handler(&req));
+    TEST_ASSERT_FALSE(auth_session_is_alive(&id));
+    TEST_ASSERT_EQUAL_INT(2, hook_calls);
+}
+
+void test_auth_session_of_a_request_ends_a_day_after_the_login(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a kept session id dies with the day");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t session = login_and_get_session();
+    auth_session_id_t id;
+    use_session(&session);
+    auth_request_session(&req, &id);
+
+    advance_time_ms(SESSION_LIFETIME_MS - 1);
+    TEST_ASSERT_TRUE(auth_session_is_alive(&id));
+    advance_time_ms(1);
+    TEST_ASSERT_FALSE(auth_session_is_alive(&id));
+}
+
+void test_auth_request_without_a_session_has_none(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - no cookie, no session to keep");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    (void)login_and_get_session();
+    auth_session_id_t id;
+    mock_esp_http_server_set_cookie(NULL);
+    auth_request_session(&req, &id);
+    TEST_ASSERT_FALSE(auth_session_is_alive(&id));
+}
+
 void test_auth_session_cookie_carries_128_random_bits(void)
 {
     LOG_MESSAGE();
@@ -750,6 +810,9 @@ int main(void)
     RUN_TEST(test_auth_login_accepts_a_body_at_the_size_limit);
     RUN_TEST(test_auth_middleware_rejects_an_unknown_session);
     RUN_TEST(test_auth_logout_invalidates_the_session);
+    RUN_TEST(test_auth_session_of_a_request_lives_until_logout);
+    RUN_TEST(test_auth_session_of_a_request_ends_a_day_after_the_login);
+    RUN_TEST(test_auth_request_without_a_session_has_none);
 
     RUN_TEST(test_auth_login_with_the_factory_password_asks_for_a_new_one);
     RUN_TEST(test_auth_login_with_a_changed_password_asks_for_nothing);

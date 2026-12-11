@@ -25,6 +25,8 @@
 
 /* esp_http_server mock controls (provides httpd_req_t used below) */
 #include "esp_http_server.h"
+#include "esp_timer.h"
+#include "auth.h"
 
 /* Internals under test. These are static in production and given external linkage
  * only in __unittest_env__ builds (via SNIFFER_STATIC / #ifdef in sniffer.c), so
@@ -650,18 +652,28 @@ void test_ws_handler_eviction_skips_recycled_non_ws_fd(void)
 }
 
 /* ============================================================
- * TC-WS-9: the session is checked only at the upgrade, so when sessions are dropped (a
- * credentials change, a factory reset) the open WebSocket must go too: a stolen session would
- * otherwise keep watching the bus. sniffer_init() hands sniffer_close_client() to auth for that.
+ * TC-WS-9: the session is checked only at the upgrade, so the sniffer keeps the session the
+ * client opened the WebSocket with and closes it once that session has ended: a stolen or
+ * forgotten session must not keep watching the bus. Auth calls the sniffer after a logout and
+ * after dropping sessions; a session that ends by itself, a day after its login, is caught by a
+ * periodic check queued to the server task.
  * ============================================================ */
 
 extern void (*mock_auth_sessions_dropped_hook)(void);
+extern bool mock_auth_session_alive;
+extern auth_session_id_t mock_auth_request_session_id;
+extern auth_session_id_t mock_auth_session_is_alive_last_id;
+extern esp_timer_cb_t mock_esp_timer_callback;
+extern uint64_t mock_esp_timer_period_us;
+extern int mock_httpd_queue_work_called;
+extern httpd_work_fn_t mock_httpd_queue_work_fn;
 
-void test_ws_client_is_closed_when_sessions_are_dropped(void)
+#define SESSION_CHECK_PERIOD_US (30ULL * 1000 * 1000)
+
+static void open_ws_client_of_session(uint8_t session_byte)
 {
-    TEST_ASSERT_EQUAL_PTR_MESSAGE(sniffer_close_client, mock_auth_sessions_dropped_hook,
-        "sniffer_init() must register the close with auth");
-
+    memset(&mock_auth_request_session_id, 0, sizeof(mock_auth_request_session_id));
+    mock_auth_request_session_id.bytes[0] = session_byte;
     httpd_req_t client = {
         .handle = (httpd_handle_t)0xCAFE,
         .method = HTTP_GET,
@@ -669,17 +681,52 @@ void test_ws_client_is_closed_when_sessions_are_dropped(void)
     };
     sniffer_ws_handler(&client);
     mock_esp_http_server_reset();
+}
 
+void test_ws_client_is_closed_once_its_session_has_ended(void)
+{
+    TEST_ASSERT_NOT_NULL_MESSAGE(mock_auth_sessions_dropped_hook, "sniffer_init() must register with auth");
+    open_ws_client_of_session(7);
+
+    mock_auth_session_alive = true;
     mock_auth_sessions_dropped_hook();
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(7, mock_auth_session_is_alive_last_id.bytes[0],
+        "the session the client opened the WebSocket with is the one asked about");
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_sess_trigger_close_called,
+        "another session ended: this client stays");
 
+    mock_auth_session_alive = false;
+    mock_auth_sessions_dropped_hook();
     TEST_ASSERT_EQUAL_MESSAGE(1, mock_httpd_sess_trigger_close_called, "the WS client must be closed");
     TEST_ASSERT_EQUAL(42, mock_httpd_sess_trigger_close_last_fd);
     TEST_ASSERT_EQUAL_PTR((httpd_handle_t)0xCAFE, mock_httpd_sess_trigger_close_last_handle);
     TEST_ASSERT_EQUAL_MESSAGE(-1, sniffer_test_get_ws_client_fd(), "the slot must be free again");
 
     mock_esp_http_server_reset();
-    sniffer_close_client();
+    mock_auth_sessions_dropped_hook();
     TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_sess_trigger_close_called, "nothing left to close");
+}
+
+void test_ws_client_of_an_expired_session_is_closed_by_the_periodic_check(void)
+{
+    TEST_ASSERT_NOT_NULL_MESSAGE(mock_esp_timer_callback, "sniffer_init() must start the session check");
+    TEST_ASSERT_EQUAL_UINT64(SESSION_CHECK_PERIOD_US, mock_esp_timer_period_us);
+
+    mock_esp_timer_callback(NULL);
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_queue_work_called, "no client, nothing to check");
+
+    open_ws_client_of_session(9);
+    mock_auth_session_alive = true;
+    mock_esp_timer_callback(NULL);
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_httpd_queue_work_called, "the check runs in the server task");
+    mock_httpd_queue_work_fn(NULL);
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_sess_trigger_close_called, "a live session keeps its client");
+
+    mock_auth_session_alive = false;
+    mock_esp_timer_callback(NULL);
+    mock_httpd_queue_work_fn(NULL);
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_httpd_sess_trigger_close_called, "the session has ended: close");
+    TEST_ASSERT_EQUAL(-1, sniffer_test_get_ws_client_fd());
 }
 
 void test_ws_client_close_skips_recycled_non_ws_fd(void)
@@ -722,7 +769,8 @@ int main(void)
     RUN_TEST(test_ws_handler_new_client_closes_previous_session);
     RUN_TEST(test_ws_handler_same_fd_reconnect_not_closed);
     RUN_TEST(test_ws_handler_eviction_skips_recycled_non_ws_fd);
-    RUN_TEST(test_ws_client_is_closed_when_sessions_are_dropped);
+    RUN_TEST(test_ws_client_is_closed_once_its_session_has_ended);
+    RUN_TEST(test_ws_client_of_an_expired_session_is_closed_by_the_periodic_check);
     RUN_TEST(test_ws_client_close_skips_recycled_non_ws_fd);
     RUN_TEST(test_ws_dispatch_slave_response_below_min_len_not_fed);
 
