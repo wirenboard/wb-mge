@@ -788,9 +788,7 @@ void test_http_server_refuses_a_foreign_host(void)
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_info_get_handler_called, "The handler must not run");
     TEST_ASSERT_EQUAL_STRING("421 Misdirected Request", mock_last_status);
     TEST_ASSERT_EQUAL_STRING("text/plain; charset=utf-8", mock_last_content_type);
-    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "«" FOREIGN_HOST "»"));
     TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "\"" FOREIGN_HOST "\""));
-    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "«Разрешённые имена»"));
     TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "\"Allowed names\""));
     TEST_ASSERT_NULL_MESSAGE(strstr(mock_last_send_body, "8080"), "The port is not part of the name");
     TEST_ASSERT_NULL_MESSAGE(strstr(mock_last_send_body, "WB-MGE-TEST"), "The reply must not name the device");
@@ -963,7 +961,6 @@ void test_http_server_refuses_a_change_from_another_site(void)
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_settings_post_handler_called, "The handler must not run");
     TEST_ASSERT_EQUAL_STRING("403 Forbidden", mock_last_status);
     TEST_ASSERT_EQUAL_STRING("text/plain; charset=utf-8", mock_last_content_type);
-    TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "другого сайта"));
     TEST_ASSERT_NOT_NULL(strstr(mock_last_send_body, "another site"));
     TEST_ASSERT_NULL_MESSAGE(strstr(mock_last_send_body, FOREIGN_HOST), "The reply need not repeat the site");
 }

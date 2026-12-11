@@ -94,9 +94,7 @@ def test_misdirected_reply_tells_what_to_do(api):
     assert response.headers.get("Content-Type") == "text/plain; charset=utf-8"
     response.encoding = "utf-8"
     body = response.text
-    assert f"«{FOREIGN_HOST}»" in body, f"the refused name (without the port) must be named: {body!r}"
-    assert f'"{FOREIGN_HOST}"' in body, body
-    assert "«Разрешённые имена»" in body, body
+    assert f'"{FOREIGN_HOST}"' in body, f"the refused name (without the port) must be named: {body!r}"
     assert '"Allowed names"' in body, body
     assert _device_hostname(api).lower() not in body.lower(), "the reply must not reveal the device name"
 

@@ -81,10 +81,6 @@ static char s_etag_css[ETAG_BUF_SIZE]  = {0};
 #define HTTP_SERVER_MISDIRECTED_FORMAT \
     "421 Misdirected Request\n" \
     "\n" \
-    "Прибор не принимает запросы на имя «%s».\n" \
-    "Откройте веб-интерфейс по IP-адресу прибора и добавьте это имя\n" \
-    "в «Разрешённые имена» на странице «Система».\n" \
-    "\n" \
     "This device does not accept requests for the name \"%s\".\n" \
     "Open the web interface by the device's IP address and add this name\n" \
     "to \"Allowed names\" on the System page.\n"
@@ -94,9 +90,6 @@ static char s_etag_css[ETAG_BUF_SIZE]  = {0};
 // What a person sees after a page of another site sent the device a request that changes something.
 #define HTTP_SERVER_FOREIGN_ORIGIN_BODY \
     "403 Forbidden\n" \
-    "\n" \
-    "Прибор не принимает изменения со страниц другого сайта.\n" \
-    "Откройте веб-интерфейс прибора по его адресу или имени.\n" \
     "\n" \
     "This device does not accept changes from pages of another site.\n" \
     "Open the web interface of the device by its address or name.\n"
@@ -178,7 +171,7 @@ static bool __attribute__((noinline)) http_server_refuse_foreign_host(httpd_req_
     }
 
     char body[HTTP_SERVER_MISDIRECTED_BODY_SIZE];
-    int body_len = snprintf(body, sizeof(body), HTTP_SERVER_MISDIRECTED_FORMAT, name, name);
+    int body_len = snprintf(body, sizeof(body), HTTP_SERVER_MISDIRECTED_FORMAT, name);
     if ((body_len < 0) || ((size_t)body_len >= sizeof(body))) {
         body_len = (int)strlen(body);
     }

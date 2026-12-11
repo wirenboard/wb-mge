@@ -605,7 +605,7 @@ of its own names:
   separated by commas, up to 63 characters in all.
 
 Opened by any other name — a name from the company DNS, a dynamic DNS name of a forwarded port —
-the device answers `421 Misdirected Request` with a short explanation in Russian and English. Open
+the device answers `421 Misdirected Request` with a short explanation. Open
 it by its IP address and add that name to **Allowed names**.
 
 A request that changes something — any method but `GET`, `HEAD` and `OPTIONS` — and the sniffer

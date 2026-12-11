@@ -44,7 +44,7 @@ def test_change_from_another_site_is_refused(api, path, body):
         resp = _post(api, path, FOREIGN_ORIGIN, json=body)
 
         assert resp.status_code == FORBIDDEN, f"{path}: {resp.status_code} {resp.text}"
-        assert "another site" in resp.text and "другого сайта" in resp.text
+        assert "another site" in resp.text, resp.text
         assert api.get_session().status_code == 200, "the session must stay: logout was refused too"
         assert api.get_settings().json()["hostname"] == hostname, "nothing may be written"
     finally:
