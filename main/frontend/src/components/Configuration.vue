@@ -1,15 +1,25 @@
 <script lang="ts" setup>
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useAlerts } from '@/common/alert';
 import { useSettings } from '@/common/settings';
 import type { Settings } from '@/common/types';
 import Button from '@/components/Button.vue';
 import InfoRow from '@/components/InfoRow.vue';
+import PasswordInput from '@/components/PasswordInput.vue';
 import { downloadFile, exportFileName } from '@/utils/downloadFile';
+import { prepareSettingsImport, type SettingsImport } from '@/utils/settingsImport';
+
+// The warning stays up longer than the "saved" toast: the user has to set the password by hand.
+const PASS_SKIPPED_ALERT_TIMEOUT_MS = 10000;
 
 const { t } = useI18n();
 const fileInput = ref<any>();
 const { data, updateSettings } = useSettings();
+const { showAlert } = useAlerts();
+// A file that waits for the current password.
+const pendingImport = ref<SettingsImport>();
+const currentPassword = ref('');
 
 defineProps<{ loadedMethod?: string; cmd: (command: string, confirmText?: string) => Promise<void> }>();
 
@@ -23,19 +33,40 @@ const downloadSettings = () => {
   downloadFile(fileName, file);
 };
 
+const cancelImport = () => {
+  pendingImport.value = undefined;
+  currentPassword.value = '';
+};
+
+const applyImport = async (prepared: SettingsImport) => {
+  try {
+    await updateSettings(prepared.settings);
+  } catch (err) {
+    // updateSettings() has already told the user why; a file waiting for the current password stays.
+    console.error('Failed to load the settings file', err);
+    return;
+  }
+  cancelImport();
+  if (prepared.passSkipped) {
+    showAlert('import_pass_skipped', { type: 'warning', timeout: PASS_SKIPPED_ALERT_TIMEOUT_MS });
+  }
+};
+
+const loadWithCurrentPassword = async () => {
+  const prepared = pendingImport.value!;
+  await applyImport({ ...prepared, settings: { ...prepared.settings, current_pass: currentPassword.value } });
+};
+
 const handleFileChange = () => {
   const reader = new FileReader();
   reader.onload = async () => {
-    // A file saved by an older firmware still holds the passwords. The device would refuse the whole
-    // file over the web interface one, whose change needs the current password, and the hint
-    // promises that loading a file changes none of them.
-    const imported = JSON.parse(reader.result as string) as Settings;
-    delete imported.pass;
-    delete imported.current_pass;
-    delete imported.wifi?.sta_pass;
-    delete imported.wifi?.ap_pass;
-    await updateSettings(imported);
+    const prepared = prepareSettingsImport(JSON.parse(reader.result as string) as Settings, data.value!.login);
     fileInput.value!.value = null;
+    if (prepared.needsCurrentPass) {
+      pendingImport.value = prepared;
+      return;
+    }
+    await applyImport(prepared);
   };
   reader.readAsText(fileInput.value.files[0]);
 };
@@ -54,6 +85,23 @@ const handleFileChange = () => {
         <Button @click="fileInput.click()">{{ t('uploadSettings') }}</Button>
         <input ref="fileInput" class="configuration-input" type="file" required accept=".json" @change="handleFileChange" />
       </InfoRow>
+      <form v-if="pendingImport" class="configuration-currentPass" @submit.prevent="loadWithCurrentPassword">
+        <div class="field">
+          <label for="import-current-password">{{ t('current_password') }}</label>
+          <PasswordInput
+            id="import-current-password"
+            v-model="currentPassword"
+            name="import-current-password"
+            autocomplete="current-password"
+            required
+          />
+          <div class="hint">{{ t('import_current_password_hint') }}</div>
+        </div>
+        <div class="configuration-actions">
+          <Button type="submit">{{ t('import_load') }}</Button>
+          <Button type="button" variant="outline" data-test="import-cancel" @click="cancelImport">{{ t('cancel') }}</Button>
+        </div>
+      </form>
       <p class="configuration-hint">{{ t('secrets_not_in_file') }}</p>
       <InfoRow :label="t('reset')">
         <Button type="button" variant="danger" :disabled="loadedMethod === 'set_default_settings'" @click="cmd('set_default_settings', t('factory_reset_confirm'))">
@@ -67,6 +115,17 @@ const handleFileChange = () => {
 <style scoped>
 .configuration-input {
   display: none;
+}
+
+.configuration-currentPass {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.configuration-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .configuration-hint {
@@ -88,7 +147,11 @@ const handleFileChange = () => {
     "reset": "Reset",
     "set_default_settings": "Factory reset",
     "factory_reset_confirm": "Are you sure you want to do a factory reset?",
-    "secrets_not_in_file": "Passwords — of the web interface, of the Wi-Fi access point and of the Wi-Fi network — are not saved to the file, and loading a file does not change them. After loading a client Wi-Fi setup on another device, enter the network key again."
+    "secrets_not_in_file": "Passwords are not saved to the file. Passwords the file does hold, written in by hand or saved by an older firmware, are loaded; the web interface one needs the current password. The access point password from a file of an older firmware is not loaded: each device has its own.",
+    "current_password": "Current password",
+    "import_current_password_hint": "The file changes the username or the web interface password",
+    "import_load": "Load",
+    "cancel": "Cancel"
   },
   "ru": {
     "configuration": "Конфигурация",
@@ -100,7 +163,11 @@ const handleFileChange = () => {
     "reset": "Сброс к заводским настройкам",
     "set_default_settings": "Сбросить",
     "factory_reset_confirm": "Вы уверены, что хотите сделать сброс к заводским настройкам?",
-    "secrets_not_in_file": "Пароли веб-интерфейса, точки доступа Wi-Fi и Wi-Fi-сети в файл не сохраняются, а загрузка файла их не меняет. Если загрузить на другой прибор настройки клиента Wi-Fi, введите пароль сети заново."
+    "secrets_not_in_file": "Пароли в файл не сохраняются. Пароли, которые в файле есть, вписанные вручную или сохранённые прежней прошивкой, загружаются; для пароля веб-интерфейса нужен текущий. Пароль точки доступа из файла прежней прошивки не загружается: у каждого прибора он свой.",
+    "current_password": "Текущий пароль",
+    "import_current_password_hint": "Файл меняет имя пользователя или пароль веб-интерфейса",
+    "import_load": "Загрузить",
+    "cancel": "Отмена"
   },
   "kk": {
     "configuration": "Конфигурация",
@@ -112,7 +179,11 @@ const handleFileChange = () => {
     "reset": "Қалпына келтіру",
     "set_default_settings": "Зауыттық баптауларға қайтару",
     "factory_reset_confirm": "Зауыттық баптауларға қайтаруды қалайсыз ба?",
-    "secrets_not_in_file": "Веб-интерфейстің, Wi-Fi кіру нүктесінің және Wi-Fi желісінің құпиясөздері файлға сақталмайды, ал файлды жүктеу оларды өзгертпейді. Wi-Fi клиент баптауларын басқа құрылғыға жүктегенде желі құпиясөзін қайта енгізіңіз."
+    "secrets_not_in_file": "Құпиясөздер файлға сақталмайды. Файлдағы құпиясөздер, қолмен жазылған немесе бұрынғы микробағдарлама сақтаған, жүктеледі; веб-интерфейс құпиясөзі үшін ағымдағы құпиясөз қажет. Бұрынғы микробағдарлама файлындағы кіру нүктесінің құпиясөзі жүктелмейді: әр құрылғының өз құпиясөзі бар.",
+    "current_password": "Ағымдағы құпиясөз",
+    "import_current_password_hint": "Файл пайдаланушы атын немесе веб-интерфейс құпиясөзін өзгертеді",
+    "import_load": "Жүктеу",
+    "cancel": "Болдырмау"
   },
   "it": {
     "configuration": "Configurazione",
@@ -124,7 +195,11 @@ const handleFileChange = () => {
     "reset": "Ripristina",
     "set_default_settings": "Ripristino di fabbrica",
     "factory_reset_confirm": "Sei sicuro di voler ripristinare le impostazioni di fabbrica?",
-    "secrets_not_in_file": "Le password dell'interfaccia web, del punto di accesso Wi-Fi e della rete Wi-Fi non vengono salvate nel file, e il caricamento del file non le modifica. Dopo aver caricato una configurazione client Wi-Fi su un altro dispositivo, reinserisci la chiave di rete."
+    "secrets_not_in_file": "Le password non vengono salvate nel file. Quelle presenti nel file, scritte a mano o salvate da un firmware precedente, vengono caricate; per quella dell'interfaccia web serve la password attuale. La password del punto di accesso da un file di un firmware precedente non viene caricata: ogni dispositivo ha la sua.",
+    "current_password": "Password attuale",
+    "import_current_password_hint": "Il file cambia il nome utente o la password dell'interfaccia web",
+    "import_load": "Carica",
+    "cancel": "Annulla"
   },
   "de": {
     "configuration": "Konfiguration",
@@ -136,7 +211,11 @@ const handleFileChange = () => {
     "reset": "Zurücksetzen",
     "set_default_settings": "Werkseinstellungen zurücksetzen",
     "factory_reset_confirm": "Möchten Sie wirklich auf Werkseinstellungen zurücksetzen?",
-    "secrets_not_in_file": "Die Passwörter der Weboberfläche, des WLAN-Zugangspunkts und des WLAN-Netzes werden nicht in der Datei gespeichert, und das Laden einer Datei ändert sie nicht. Nach dem Laden einer WLAN-Client-Konfiguration auf ein anderes Gerät den Netzwerkschlüssel erneut eingeben."
+    "secrets_not_in_file": "Passwörter werden nicht in der Datei gespeichert. Passwörter, die die Datei enthält, von Hand eingetragen oder von einer älteren Firmware gespeichert, werden geladen; für das der Weboberfläche ist das aktuelle Passwort nötig. Das Passwort des Zugangspunkts aus der Datei einer älteren Firmware wird nicht geladen: Jedes Gerät hat sein eigenes.",
+    "current_password": "Aktuelles Passwort",
+    "import_current_password_hint": "Die Datei ändert den Benutzernamen oder das Passwort der Weboberfläche",
+    "import_load": "Laden",
+    "cancel": "Abbrechen"
   }
 }
 </i18n>
