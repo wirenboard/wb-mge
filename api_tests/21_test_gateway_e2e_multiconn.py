@@ -8,8 +8,8 @@ requests.
 Coverage:
 1. Two concurrent TCP clients each sending split frames — both get responses.
 2. Socket A's partial frame in the reassembly buffer does not corrupt socket B.
-3. The gateway admits at most 4 clients (MODBUS_TCP_MAX_CLIENTS): all 4 get
-   responses, a 5th is closed at once, and a place freed by a client is taken again.
+3. The gateway admits at most 8 clients on a port (MODBUS_TCP_MAX_CLIENTS): all 8 get
+   responses, a 9th is closed at once, and a place freed by a client is taken again.
 """
 
 import qemu_ports
@@ -54,7 +54,7 @@ UART1_TCP_PORT = qemu_ports.UART1_TCP_PORT
 FAKE_VALUE = 0x1234
 
 # Clients the gateway admits at once (MODBUS_TCP_MAX_CLIENTS in modbus_tcp.h).
-GATEWAY_MAX_CLIENTS = 4
+GATEWAY_MAX_CLIENTS = 8
 
 # Timeout for opening TCP connections to the gateway.
 # 15s rides out a SYN drop in QEMU's emulated OpenETH (Linux retransmits at ~1s/~3s/~7s).
@@ -333,8 +333,8 @@ def _connect():
 def test_gateway_multiconn_client_limit(gateway_slave):
     """The gateway admits GATEWAY_MAX_CLIENTS clients; one more is closed, a freed place is reused.
 
-    Every client holds a socket and a receiver task, and lwIP has about 14 sockets for the
-    web interface and all the servers together, so idle connections must not take them all.
+    The 9th client is closed by the port's own limit: the pool shared with the cache server
+    (10 places) still has room for it.
     """
     sockets = []
     try:

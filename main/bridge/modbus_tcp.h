@@ -7,10 +7,9 @@
 #include "bridge.h"
 #include "packet_queue.h"
 
-// How many clients a gateway port takes at once. Every client holds a socket and a receiver task, and
-// more masters than this would only queue up behind one another on the RS-485 bus. The socket budget
-// for it is checked in main.c.
-#define MODBUS_TCP_MAX_CLIENTS 4
+// How many clients a gateway port takes at once: as many as its reassembly table has slots for. The
+// memory every client needs is bounded by the pool below, not by this.
+#define MODBUS_TCP_MAX_CLIENTS 8
 
 // How many clients the gateway ports and the cache server take together. Every client holds a task
 // with a 4 KB stack, about 4.5 KB of RAM in all, and the device has about 77 KB free. With this many,

@@ -888,12 +888,12 @@ void test_failed_task_create_clears_module_context(void)
 }
 
 /* ---- MBTCP-U-037: the gateway takes a limited number of clients -------------------- */
-/* Every client holds a socket and a receiver task, and lwIP has about 14 sockets for the web
- * interface and all the servers together: without a cap idle connections take them all. */
+/* A port takes no more clients than its reassembly table has slots for; the memory of all of
+ * them together is bounded by the pool shared with the cache server. */
 void test_gateway_takes_a_limited_number_of_clients(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "MBTCP-U-037: the gateway port admits at most 4 clients");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "MBTCP-U-037: the gateway port admits at most 8 clients");
     LOG_MESSAGE();
 
     arrange_init_port_mocks();
@@ -903,7 +903,7 @@ void test_gateway_takes_a_limited_number_of_clients(void)
 
     TEST_ASSERT_EQUAL(ESP_OK, modbus_tcp_init_port(0, &cfg, BRIDGE_MODE_SERVER, 502, 0, &serial_out, &tcp_out));
 
-    TEST_ASSERT_EQUAL_UINT32(4, s_init_tcp_desc.max_connections);
+    TEST_ASSERT_EQUAL_UINT32(8, s_init_tcp_desc.max_connections);
     TEST_ASSERT_TRUE_MESSAGE(s_init_tcp_desc.max_connections <= MBTCP_REASM_MAX_CONNS,
         "every admitted client must get a reassembly slot");
     TEST_ASSERT_EQUAL_PTR_MESSAGE(modbus_tcp_client_pool(), s_init_tcp_desc.pool,

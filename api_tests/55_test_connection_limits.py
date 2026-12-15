@@ -5,7 +5,7 @@ it used to stop accepting at all, so the web interface was gone until the idle c
 now it closes the least recently used session to take the new client.
 
 The Modbus TCP servers admit a limited number of clients, every one of which holds a socket and
-a receiver task: 4 on each gateway port, 8 on the cache server, and 10 on all of them together,
+a receiver task: 8 on each gateway port, 8 on the cache server, and 10 on all of them together,
 as many as the device has RAM for. A client beyond a limit is closed at once. The gateway's own
 limit is checked in 21_test_gateway_e2e_multiconn.py.
 
@@ -22,7 +22,7 @@ import qemu_ports
 from conftest import QEMU_LOG_PATH, build_gateway_fixture
 
 WEB_SLOTS = 12                  # HTTP_SERVER_MAX_OPEN_SOCKETS in http_server.h
-GATEWAY_MAX_CLIENTS = 4         # MODBUS_TCP_MAX_CLIENTS in modbus_tcp.h
+GATEWAY_MAX_CLIENTS = 8         # MODBUS_TCP_MAX_CLIENTS in modbus_tcp.h
 CACHE_MAX_CLIENTS = 8           # CACHE_MODBUS_SERVER_MAX_CLIENTS in cache_modbus_server.h
 POOL_SIZE = 10                  # MODBUS_TCP_CLIENT_POOL_SIZE in modbus_tcp.h
 CONNECT_TIMEOUT_S = 15.0        # rides out a SYN drop in QEMU's emulated OpenETH

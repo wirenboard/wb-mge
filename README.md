@@ -667,8 +667,8 @@ recently to take a new client, so clients that went away without closing, or one
 their connection, cannot lock everybody out of the web interface; the sniffer page reconnects its
 WebSocket by itself. A reply that a client does not read is given up after 5 s.
 
-The Modbus TCP gateway takes at most 4 clients on each of its ports (502, 503), the cache server
-(504) at most 8, and all of them together at most 10: every client holds a socket and a task with
+The Modbus TCP gateway takes at most 8 clients on each of its ports (502, 503), and so does the
+cache server (504), but all of them together take at most 10: every client holds a socket and a task with
 about 4.5 KB of RAM, and the device has about 77 KB free. A transparent bridge takes one client.
 A client beyond a limit is disconnected at once; the place is free again once a client leaves.
 With every place taken, a transparent bridge on the other port and 12 idle web connections, the
