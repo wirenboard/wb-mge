@@ -43,6 +43,18 @@ static session_buffer_t session_buffer = {0};
 
 static SemaphoreHandle_t session_mutex = NULL;
 
+// Whether a password is set, kept here because every request asks: a read of the settings storage
+// is slow, and on a busy device it delayed every handler, the sniffer WebSocket commands included.
+// Read again once the password has been written, and only then. A failed read is not kept. Guarded
+// by session_mutex; before auth_init() the storage is read every time.
+typedef struct {
+    bool valid;
+    bool is_set;
+    uint32_t generation;
+} password_state_t;
+
+static password_state_t password_state = {0};
+
 static auth_sessions_dropped_hook_t sessions_dropped_hook = NULL;
 
 static int64_t auth_now_ms(void);
@@ -289,12 +301,34 @@ static bool set_cookie_session_id(httpd_req_t *req, const auth_session_id_t *id,
 
 bool auth_password_is_set(void)
 {
-    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
+    // Taken before the read: a write landing in between moves it once more, and the next call reads
+    // the password again.
+    uint32_t generation = setting_items_generation(KEY_PASS);
 
+    if (session_mutex != NULL) {
+        session_lock();
+        bool known = (password_state.valid && (password_state.generation == generation));
+        bool known_is_set = password_state.is_set;
+        session_unlock();
+        if (known) {
+            return known_is_set;
+        }
+    }
+
+    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
     if (setting_items_read(KEY_PASS, pass) != ESP_OK) {
         return true;                        // cannot tell: keep it closed
     }
-    return (pass[0] != '\0');
+    bool is_set = (pass[0] != '\0');
+
+    if (session_mutex != NULL) {
+        session_lock();
+        password_state.valid = true;
+        password_state.is_set = is_set;
+        password_state.generation = generation;
+        session_unlock();
+    }
+    return is_set;
 }
 
 esp_err_t auth_init(void)
@@ -615,12 +649,14 @@ void auth_reset_for_test(void)
     backup_magic = 0;
     login_limiter_reset();
     sessions_dropped_hook = NULL;
+    memset(&password_state, 0, sizeof(password_state));
     session_mutex = NULL;   // "not initialized yet": the next auth_init() runs the full boot path
 }
 
 void auth_simulate_restart_for_test(void)
 {
     memset(&session_buffer, 0, sizeof(session_buffer));
+    memset(&password_state, 0, sizeof(password_state));
     session_mutex = NULL;
 }
 #endif /* __unittest_env__ */

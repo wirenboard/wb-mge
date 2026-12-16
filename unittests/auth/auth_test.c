@@ -24,6 +24,7 @@ void mock_esp_random_push(uint32_t value);
 
 void mock_setting_items_reset(void);
 void mock_setting_items_set_pass(const char *pass);
+int mock_setting_items_pass_reads(void);
 extern bool mock_setting_items_read_should_fail;
 
 void mock_http_peer_reset(void);
@@ -363,6 +364,47 @@ void test_auth_password_read_failure_keeps_the_device_closed(void)
     TEST_ASSERT_TRUE(auth_password_is_set());
     TEST_ASSERT_FALSE_MESSAGE(auth_middleware_check(&req), "a request without a session must be refused");
     TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_httpd_resp_set_status_last);
+}
+
+// Every request asks whether a password is set, and a read of the settings storage is slow: the
+// answer is kept until the password is written.
+void test_auth_password_is_read_again_only_after_a_write(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the password is read once per write");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+    int reads = mock_setting_items_pass_reads();
+
+    TEST_ASSERT_FALSE(auth_password_is_set());
+    TEST_ASSERT_TRUE(auth_middleware_check(&req));
+    auth_session_id_t id = {0};
+    TEST_ASSERT_TRUE(auth_session_is_alive(&id));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(reads + 1, mock_setting_items_pass_reads(), "one read for three questions");
+
+    mock_setting_items_set_pass("wirenboard");
+    TEST_ASSERT_TRUE_MESSAGE(auth_password_is_set(), "a write is seen at once");
+    TEST_ASSERT_FALSE(auth_middleware_check(&req));
+    TEST_ASSERT_EQUAL_INT(reads + 2, mock_setting_items_pass_reads());
+}
+
+// A failed read must not be kept: the next question reads again instead of keeping the device
+// closed, or open, for good.
+void test_auth_failed_password_read_is_not_kept(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a failed read is tried again");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+    mock_setting_items_read_should_fail = true;
+    TEST_ASSERT_TRUE(auth_password_is_set());
+
+    mock_setting_items_read_should_fail = false;
+    TEST_ASSERT_FALSE_MESSAGE(auth_password_is_set(), "the storage is read again, with no write in between");
 }
 
 // ===================================================================
@@ -1007,6 +1049,8 @@ int main(void)
     RUN_TEST(test_auth_session_check_without_a_session_says_nothing);
     RUN_TEST(test_auth_password_is_set_follows_the_stored_password);
     RUN_TEST(test_auth_password_read_failure_keeps_the_device_closed);
+    RUN_TEST(test_auth_password_is_read_again_only_after_a_write);
+    RUN_TEST(test_auth_failed_password_read_is_not_kept);
 
     RUN_TEST(test_auth_without_a_password_every_request_is_let_in);
     RUN_TEST(test_auth_middleware_asks_for_a_session_once_a_password_is_set);
