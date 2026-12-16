@@ -30,7 +30,7 @@ typedef struct {
 const mock_setting_item_t expected_items[] = {
     {"hostname", "WB-MGE", SETTING_ITEM_TYPE_STRING},
     {"login", "admin", SETTING_ITEM_TYPE_STRING},
-    {"pass", "admin", SETTING_ITEM_TYPE_STRING},
+    {"pass", "", SETTING_ITEM_TYPE_STRING},             // no password until the user sets one
     {"web_port", "80", SETTING_ITEM_TYPE_INT},
     {"allowed_hosts", "", SETTING_ITEM_TYPE_STRING},
     {"io_bus", "true", SETTING_ITEM_TYPE_BOOL},

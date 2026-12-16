@@ -27,8 +27,15 @@ class _DelayedSession(requests.Session):
 
 
 class WBMGEAPI:
+    # The credentials the suite keeps on the device. A device comes from the factory, and back from
+    # a reset, without a password, and everything is open then: establish_password() gives it this
+    # one, so the tests that expect a request without a session to be refused have one to refuse.
+    # The login is the factory one.
     DEFAULT_LOGIN = "admin"
-    DEFAULT_PASSWORD = "admin"
+    DEFAULT_PASSWORD = "suite-pass-1"
+    # The factory password of the versions before the device came without one. A device upgraded
+    # from them keeps it until it is changed.
+    LEGACY_PASSWORD = "admin"
 
     def __init__(self, base_url=None):
         # Default follows WB_MGE_PORT_SLOT so a client built without an explicit URL still
@@ -81,6 +88,27 @@ class WBMGEAPI:
             return response
         except requests.exceptions.RequestException:
             raise
+
+    def establish_password(self):
+        """Log in, first giving the device the suite's password when it has none.
+
+        Without a password the device lets every request in and opens no session: the suite's
+        password is set then, and the device answers that request with a session. A device that
+        still has the factory password of earlier versions gets the suite's one too. Returns
+        True once this client holds a session.
+        """
+        response = self.get_session()
+        if response.status_code == 200:
+            if response.json().get("password_set") is not False:
+                return True
+            response = self.update_settings({"login": self.DEFAULT_LOGIN, "pass": self.DEFAULT_PASSWORD})
+            return response.status_code == 200 and response.json().get("success") is True
+        if self.auth().json().get("auth") is True:
+            return True
+        if self.auth(self.DEFAULT_LOGIN, self.LEGACY_PASSWORD).json().get("auth") is not True:
+            return False
+        response = self.update_settings({"pass": self.DEFAULT_PASSWORD, "current_pass": self.LEGACY_PASSWORD})
+        return response.status_code == 200 and response.json().get("success") is True
 
     def get_info(self):
         """Get device information"""
@@ -210,7 +238,7 @@ class WBMGEAPI:
             time.sleep(interval)
             self.reconnect()
             try:
-                self.auth()
+                self.establish_password()
                 resp = self.get_info()
                 if resp.status_code == 200:
                     return
@@ -229,9 +257,9 @@ class WBMGEAPI:
             print(f"Command {cmd} sent, status: {response.status_code}")
 
             if cmd == "set_default_settings" and response.status_code == 200:
-                # The reset ends every session, this client's too. Log in again with the factory
-                # credentials it has just brought back, so the test can carry on.
-                self.auth()
+                # The reset ends every session, this client's too, and leaves the device without a
+                # password. Give it the suite's one back and log in, so the test can carry on.
+                self.establish_password()
 
             return response
         except requests.exceptions.RequestException as e:

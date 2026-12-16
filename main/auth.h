@@ -12,12 +12,20 @@
 
 #define AUTH_SESSION_ID_LEN         16          // 128 random bits
 
+// Room for the Set-Cookie value auth_open_session() writes.
+#define AUTH_COOKIE_HEADER_MAX_LEN  96
+
 // A session id. All zero marks no session: a generated id is never all zero.
 typedef struct {
     uint8_t bytes[AUTH_SESSION_ID_LEN];
 } auth_session_id_t;
 
 esp_err_t auth_init(void);
+
+// False while the web interface has no password: the factory state, which a reset by the Config
+// button brings back. Everything is open then, as if every request came with a session, until the
+// first password is set; a password cannot be removed again over the API.
+bool auth_password_is_set(void);
 
 // HTTP handler for authentication/login endpoint
 esp_err_t auth_login_handler(httpd_req_t *req);
@@ -28,8 +36,9 @@ esp_err_t auth_logout_handler(httpd_req_t *req);
 // HTTP handler for session check endpoint
 esp_err_t auth_session_check_handler(httpd_req_t *req);
 
-// Authentication middleware check. Returns true if the request is authenticated. A session ends
-// a day after its login, on logout, when ten newer logins push it out, or when it is dropped below.
+// Authentication middleware check. Returns true if the request is authenticated, and for every
+// request while no password is set. A session ends a day after its login, on logout, when ten
+// newer logins push it out, or when it is dropped below.
 bool auth_middleware_check(httpd_req_t *req);
 
 typedef enum {
@@ -39,9 +48,9 @@ typedef enum {
 } auth_current_pass_result_t;
 
 // Checks the current password a request that changes the login or the password has to carry
-// (current_pass may be NULL: not sent). Not needed while the password is the factory one, which
-// everybody knows anyway. A wrong password counts as a failed login of the client, and a client
-// that has to wait is refused whatever it sends, *wait_seconds then saying for how long.
+// (current_pass may be NULL: not sent). Not needed while no password is set. A wrong password counts
+// as a failed login of the client, and a client that has to wait is refused whatever it sends,
+// *wait_seconds then saying for how long.
 auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const char *current_pass,
                                                        uint32_t *wait_seconds);
 
@@ -50,8 +59,14 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
 void auth_request_session(httpd_req_t *req, auth_session_id_t *id);
 
 // Whether the session has not ended: by a logout, a day after its login, pushed out by newer logins
-// or dropped below.
+// or dropped below. While no password is set every session is alive, even none.
 bool auth_session_is_alive(const auth_session_id_t *id);
+
+// Opens a session for the client of the request and sets its cookie in the response; cookie_header
+// (AUTH_COOKIE_HEADER_MAX_LEN bytes) must outlive the response. For the request that sets the first
+// password: its client would otherwise be locked out by the next request. False when the cookie
+// could not be set.
+bool auth_open_session(httpd_req_t *req, char *cookie_header);
 
 // Called after a logout and after sessions were dropped, outside the module's lock: whatever was
 // opened by a session that may be gone (the sniffer WebSocket) is closed there. A session that ends

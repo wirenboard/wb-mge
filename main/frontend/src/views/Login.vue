@@ -10,10 +10,13 @@ import type { Auth, UpdateSettingsResponse } from '@/common/types';
 import AlertsWrapper from '@/components/AlertsWrapper.vue';
 import { ApiError, api } from '@/utils/api';
 import { useHostname } from '@/common/hostname';
-import { hasSession, passwordChangeRequired } from '@/common/session';
+import { dismissPasswordOffer, forgetPasswordOfferDismissal, passwordOfferDismissed } from '@/common/passwordOffer';
+import { hasSession, passwordSet } from '@/common/session';
 import { settingsErrorMessage } from '@/common/settings';
 
-// What the firmware's validate_password() accepts.
+// What the firmware's validate_login() and validate_password() accept.
+const LOGIN_MAX_LENGTH = 31;
+const LOGIN_PATTERN = '[A-Za-z0-9_\\-]+';
 const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_MAX_LENGTH = 31;
 const PASSWORD_PATTERN = '[\\x20-\\x7E]+';
@@ -23,28 +26,33 @@ const router = useRouter();
 const route = useRoute();
 const { showAlert } = useAlerts();
 const data = reactive({ login: '', pass: '' });
-const newPassword = reactive({ pass: '', repeat: '' });
+const newCredentials = reactive({ login: '', pass: '', repeat: '' });
 const isLoading = ref(false);
 const { hostname } = useHostname();
 
-// Shown right after a login with the factory password, and again after a page reload: the router
-// keeps the user here until the password is changed.
-const mustChangePassword = computed(() => hasSession.value && passwordChangeRequired.value);
+// The device has no password, and the user has neither set one nor declined to on this browser.
+const offerPassword = computed(() => hasSession.value && !passwordSet.value && !passwordOfferDismissed.value);
 
-// The username is only known when it was typed on this page; after a reload the device checks it.
-const newPasswordEqualsLogin = computed(() => !!data.login && newPassword.pass === data.login);
-const repeatDiffers = computed(() => !!newPassword.repeat && newPassword.repeat !== newPassword.pass);
-const newPasswordProblem = computed(() => {
+const loginInvalid = computed(() =>
+  !!newCredentials.login && !new RegExp(`^${LOGIN_PATTERN}$`).test(newCredentials.login));
+const newPasswordEqualsLogin = computed(() => !!newCredentials.login && newCredentials.pass === newCredentials.login);
+const repeatDiffers = computed(() => !!newCredentials.repeat && newCredentials.repeat !== newCredentials.pass);
+const newCredentialsProblem = computed(() => {
+  if (loginInvalid.value) {
+    return t('wrong_username');
+  }
   if (newPasswordEqualsLogin.value) {
     return t('error_password_equals_login');
   }
   return repeatDiffers.value ? t('passwords_differ') : '';
 });
-const canSaveNewPassword = computed(() =>
-  new RegExp(`^${PASSWORD_PATTERN}$`).test(newPassword.pass)
-  && newPassword.pass.length >= PASSWORD_MIN_LENGTH
-  && newPassword.pass.length <= PASSWORD_MAX_LENGTH
-  && newPassword.repeat === newPassword.pass
+const canSaveCredentials = computed(() =>
+  !!newCredentials.login
+  && !loginInvalid.value
+  && new RegExp(`^${PASSWORD_PATTERN}$`).test(newCredentials.pass)
+  && newCredentials.pass.length >= PASSWORD_MIN_LENGTH
+  && newCredentials.pass.length <= PASSWORD_MAX_LENGTH
+  && newCredentials.repeat === newCredentials.pass
   && !newPasswordEqualsLogin.value
 );
 
@@ -59,13 +67,14 @@ const login = async () => {
   try {
     const response = await api<Auth>('auth', { method: 'POST', json: data });
     if (response.auth) {
-      passwordChangeRequired.value = response.password_change_required === true;
+      passwordSet.value = response.password_set !== false;
+      if (passwordSet.value) {
+        forgetPasswordOfferDismissal();
+      }
       // Mark the session authed before navigating so the post-login guard passes
       // without issuing another /session probe.
       hasSession.value = true;
-      if (!passwordChangeRequired.value) {
-        await goToRequestedPage();
-      }
+      await goToRequestedPage();
     } else if (response.retry_after) {
       showAlert(t('too_many_attempts', { s: response.retry_after }));
     } else {
@@ -76,17 +85,26 @@ const login = async () => {
   }
 };
 
-const saveNewPassword = async () => {
+// The device answers with a session cookie: whoever set the first password stays logged in.
+const saveCredentials = async () => {
   isLoading.value = true;
   try {
-    await api<UpdateSettingsResponse>('settings', { method: 'POST', json: { pass: newPassword.pass } });
-    passwordChangeRequired.value = false;
+    await api<UpdateSettingsResponse>('settings', {
+      method: 'POST',
+      json: { login: newCredentials.login, pass: newCredentials.pass },
+    });
+    passwordSet.value = true;
     await goToRequestedPage();
   } catch (err) {
     showAlert(t(err instanceof ApiError ? settingsErrorMessage(err.deviceError) : 'connection_error'));
   } finally {
     isLoading.value = false;
   }
+};
+
+const declinePasswordOffer = async () => {
+  dismissPasswordOffer();
+  await goToRequestedPage();
 };
 </script>
 
@@ -102,21 +120,35 @@ const saveNewPassword = async () => {
           <a class="chip-id" :href="`http://${hostname}.local`" target="_blank" rel="noopener noreferrer">{{ hostname }}</a>
         </div>
 
-        <div v-if="mustChangePassword" class="login-hero">
-          <h1>{{ t('change_password_heading') }}</h1>
-          <p>{{ t('change_password_description') }}</p>
+        <div v-if="offerPassword" class="login-hero">
+          <h1>{{ t('offer_heading') }}</h1>
+          <p>{{ t('offer_description') }}</p>
         </div>
         <div v-else class="login-hero">
           <h1 v-html="t('heading')"></h1>
           <p>{{ t('description') }}</p>
         </div>
 
-        <form v-if="mustChangePassword" @submit.prevent="saveNewPassword">
+        <form v-if="offerPassword" @submit.prevent="saveCredentials">
           <div class="login-field">
-            <label for="new-password">{{ t('new_password') }}</label>
+            <label for="new-username">{{ t('login') }}</label>
+            <input
+              id="new-username"
+              v-model="newCredentials.login"
+              name="new-username"
+              type="text"
+              autocomplete="username"
+              :maxlength="LOGIN_MAX_LENGTH"
+              :pattern="LOGIN_PATTERN"
+              required
+              autofocus
+            />
+          </div>
+          <div class="login-field">
+            <label for="new-password">{{ t('password') }}</label>
             <input
               id="new-password"
-              v-model="newPassword.pass"
+              v-model="newCredentials.pass"
               name="new-password"
               type="password"
               autocomplete="new-password"
@@ -124,14 +156,13 @@ const saveNewPassword = async () => {
               :maxlength="PASSWORD_MAX_LENGTH"
               :pattern="PASSWORD_PATTERN"
               required
-              autofocus
             />
           </div>
           <div class="login-field">
             <label for="repeat-password">{{ t('repeat_password') }}</label>
             <input
               id="repeat-password"
-              v-model="newPassword.repeat"
+              v-model="newCredentials.repeat"
               name="repeat-password"
               type="password"
               autocomplete="new-password"
@@ -140,12 +171,15 @@ const saveNewPassword = async () => {
             />
           </div>
           <p class="login-hint">{{ t('new_password_hint') }}</p>
-          <p v-if="newPasswordProblem" class="login-problem">{{ newPasswordProblem }}</p>
+          <p v-if="newCredentialsProblem" class="login-problem">{{ newCredentialsProblem }}</p>
           <div class="login-actions">
-            <button type="submit" :disabled="isLoading || !canSaveNewPassword">{{ t('save_password') }}</button>
+            <button type="submit" :disabled="isLoading || !canSaveCredentials">{{ t('save_password') }}</button>
+            <button type="button" class="login-decline" :disabled="isLoading" @click="declinePasswordOffer">
+              {{ t('not_now') }}
+            </button>
           </div>
           <div class="login-links">
-            <RouterLink to="/logout">{{ t('logout') }}</RouterLink>
+            <a :href="documentation" target="_blank">{{ t('documentation') }}</a>
             <label class="login-lang-wrapper">
               <select v-model="locale" class="login-lang" @change="onLangChange">
                 <option v-for="(lang, code) in languages" :key="code" :value="code">{{ lang }}</option>
@@ -370,6 +404,19 @@ const saveNewPassword = async () => {
   cursor: not-allowed;
 }
 
+.login-actions button.login-decline {
+  margin-top: 10px;
+  border: 1px solid var(--border-sidebar);
+  background: transparent;
+  color: var(--text-on-dark-muted);
+  font-weight: 500;
+}
+
+.login-actions button.login-decline:hover:not(:disabled) {
+  color: #fff;
+  opacity: 1;
+}
+
 .login-links {
   margin-top: 22px;
   display: flex;
@@ -450,14 +497,14 @@ const saveNewPassword = async () => {
     "documentation": "Documentation",
     "wrong_credentials": "Please enter correct login and password",
     "too_many_attempts": "Too many failed attempts. Try again in {s} s",
-    "change_password_heading": "Set your own password",
-    "change_password_description": "The device still has the factory password, which anyone can look up. Set your own password to continue.",
-    "new_password": "New password",
+    "offer_heading": "Set a username and password",
+    "offer_description": "Anyone on the network can open the web interface now. Set a username and password to close it.",
     "repeat_password": "Repeat the password",
     "new_password_hint": "8 to 31 characters: Latin letters, digits, spaces and special characters. It must differ from the username.",
     "passwords_differ": "The passwords do not match",
     "save_password": "Save and continue",
-    "logout": "Log out",
+    "not_now": "Not now",
+    "wrong_username": "Username: Latin letters, digits, hyphens and underscores",
     "description": "Sign in to configure serial ports, inspect live traffic, and manage the register map that the gateway auto-discovers from the bus.",
     "heading": "MGE: Your&nbsp;<em>Swiss Army Knife</em>&nbsp;for Modbus"
   },
@@ -467,14 +514,14 @@ const saveNewPassword = async () => {
     "documentation": "Документация",
     "wrong_credentials": "Введены неверные логин или пароль",
     "too_many_attempts": "Слишком много неудачных попыток. Повторите через {s} с",
-    "change_password_heading": "Задайте свой пароль",
-    "change_password_description": "На приборе заводской пароль, его может узнать кто угодно. Чтобы продолжить, задайте свой пароль.",
-    "new_password": "Новый пароль",
+    "offer_heading": "Задайте имя пользователя и пароль",
+    "offer_description": "Сейчас веб-интерфейс открыт всем, кто есть в сети. Задайте имя пользователя и пароль, чтобы закрыть доступ.",
     "repeat_password": "Повторите пароль",
     "new_password_hint": "От 8 до 31 символа: латиница, цифры, пробел и спецсимволы. Не должен совпадать с именем пользователя.",
     "passwords_differ": "Пароли не совпадают",
     "save_password": "Сохранить и продолжить",
-    "logout": "Выйти",
+    "not_now": "Не сейчас",
+    "wrong_username": "Имя пользователя: латиница, цифры, дефисы и нижние подчёркивания",
     "description": "Войдите, чтобы настроить последовательные порты, просматривать трафик и управлять картой регистров, автоматически обнаруживаемых шлюзом.",
     "heading": "MGE:&nbsp;<em>швейцарский нож</em>&nbsp;для Modbus"
   },
@@ -484,14 +531,14 @@ const saveNewPassword = async () => {
     "documentation": "Құжаттама",
     "wrong_credentials": "Логин немесе құпиясөз қате енгізілді",
     "too_many_attempts": "Сәтсіз әрекеттер тым көп. {s} с кейін қайталаңыз",
-    "change_password_heading": "Өз құпиясөзіңізді орнатыңыз",
-    "change_password_description": "Құрылғыда зауыттық құпиясөз тұр, оны кез келген адам біле алады. Жалғастыру үшін өз құпиясөзіңізді орнатыңыз.",
-    "new_password": "Жаңа құпиясөз",
+    "offer_heading": "Пайдаланушы аты мен құпиясөзді орнатыңыз",
+    "offer_description": "Қазір веб-интерфейсті желідегі кез келген адам аша алады. Қолжетімділікті жабу үшін пайдаланушы аты мен құпиясөзді орнатыңыз.",
     "repeat_password": "Құпиясөзді қайталаңыз",
     "new_password_hint": "8-ден 31-ге дейін таңба: латын әріптері, сандар, бос орын және арнайы таңбалар. Пайдаланушы атымен сәйкес келмеуі керек.",
     "passwords_differ": "Құпиясөздер сәйкес келмейді",
     "save_password": "Сақтау және жалғастыру",
-    "logout": "Шығу",
+    "not_now": "Қазір емес",
+    "wrong_username": "Пайдаланушы аты: латын әріптері, сандар, дефис және астыңғы сызықша",
     "description": "Сериялық порттарды конфигурациялау, тікелей трафикті тексеру және шлюз автоматты түрде анықтайтын регистрлер картасын басқару үшін кіріңіз.",
     "heading": "MGE: Modbus үшін сіздің&nbsp;<em>швейцариялық пышағыңыз</em>"
   },
@@ -501,14 +548,14 @@ const saveNewPassword = async () => {
     "documentation": "Documentazione",
     "wrong_credentials": "Inserisci login e password corretti",
     "too_many_attempts": "Troppi tentativi falliti. Riprova tra {s} s",
-    "change_password_heading": "Imposta una tua password",
-    "change_password_description": "Il dispositivo ha ancora la password di fabbrica, che chiunque può conoscere. Imposta una tua password per continuare.",
-    "new_password": "Nuova password",
+    "offer_heading": "Imposta nome utente e password",
+    "offer_description": "Ora chiunque sia in rete può aprire l'interfaccia web. Imposta nome utente e password per chiudere l'accesso.",
     "repeat_password": "Ripeti la password",
     "new_password_hint": "Da 8 a 31 caratteri: lettere latine, cifre, spazi e caratteri speciali. Deve essere diversa dal nome utente.",
     "passwords_differ": "Le password non coincidono",
     "save_password": "Salva e continua",
-    "logout": "Esci",
+    "not_now": "Non ora",
+    "wrong_username": "Nome utente: lettere latine, cifre, trattini e underscore",
     "description": "Accedi per configurare le porte seriali, ispezionare il traffico in tempo reale e gestire la mappa dei registri rilevati automaticamente dal gateway.",
     "heading": "MGE: Il vostro&nbsp;<em>coltellino svizzero</em>&nbsp;per Modbus"
   },
@@ -518,14 +565,14 @@ const saveNewPassword = async () => {
     "documentation": "Dokumentation",
     "wrong_credentials": "Bitte korrekten Benutzernamen und Passwort eingeben",
     "too_many_attempts": "Zu viele fehlgeschlagene Versuche. Erneut versuchen in {s} s",
-    "change_password_heading": "Eigenes Passwort festlegen",
-    "change_password_description": "Das Gerät hat noch das Werkspasswort, das jeder herausfinden kann. Legen Sie ein eigenes Passwort fest, um fortzufahren.",
-    "new_password": "Neues Passwort",
+    "offer_heading": "Benutzername und Passwort festlegen",
+    "offer_description": "Derzeit kann jeder im Netzwerk die Weboberfläche öffnen. Legen Sie Benutzername und Passwort fest, um den Zugang zu schließen.",
     "repeat_password": "Passwort wiederholen",
     "new_password_hint": "8 bis 31 Zeichen: lateinische Buchstaben, Ziffern, Leerzeichen und Sonderzeichen. Es muss sich vom Benutzernamen unterscheiden.",
     "passwords_differ": "Die Passwörter stimmen nicht überein",
     "save_password": "Speichern und fortfahren",
-    "logout": "Abmelden",
+    "not_now": "Nicht jetzt",
+    "wrong_username": "Benutzername: lateinische Buchstaben, Ziffern, Bindestriche und Unterstriche",
     "description": "Melden Sie sich an, um serielle Ports zu konfigurieren, den Live-Datenverkehr zu überwachen und die vom Gateway automatisch erkannte Registerkarte zu verwalten.",
     "heading": "MGE: Ihr&nbsp;<em>Schweizer Taschenmesser</em>&nbsp;für Modbus"
   }

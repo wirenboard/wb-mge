@@ -112,7 +112,7 @@ typedef struct {
 } write_only_setting_t;
 
 static const write_only_setting_t write_only_settings[] = {
-    {KEY_PASS, NULL, NULL, NULL},           // always set; the factory one is reported by GET /session
+    {KEY_PASS, NULL, NULL, NULL},           // GET /session says whether one is set
     {KEY_STA_PASS, "sta_pass_set", NULL, NULL},
     {KEY_AP_PASS, "ap_pass_set", "ap_pass_source", setting_items_ap_pass_source},
 };
@@ -340,7 +340,7 @@ static bool validate_group_settings(cJSON *group_json, const setting_mapping_t *
 
 // Clients written for older firmware resend the password with the rest of the settings, as the
 // System page then did with every save of its form, and a password set before the current rules
-// (shorter than 8 characters, or the factory one) would then fail them and block the settings it
+// (shorter than 8 characters, or admin) would then fail them and block the settings it
 // came with. Resending the stored password changes nothing, so it is neither validated nor written.
 static bool is_unchanged_password(const setting_mapping_t *mapping, cJSON *item)
 {
@@ -420,8 +420,7 @@ static bool effective_str_equals(cJSON *parent, const char *json_key, const char
 
 // The web interface password may not repeat the login. Checked only when the request changes one
 // of them: a pair saved before this rule must not block the other settings of the form that resends
-// it. The factory password is exempt: going back to admin/admin by restoring the login returns to
-// the factory pair, which the web interface makes the user replace anyway.
+// it.
 static bool validate_credentials(cJSON *request_json)
 {
     char stored_login[SETTING_ITEM_MAX_STR_LEN] = {0};
@@ -434,9 +433,7 @@ static bool validate_credentials(cJSON *request_json)
     const char *login = cJSON_IsString(login_item) ? login_item->valuestring : stored_login;
     const char *pass = cJSON_IsString(pass_item) ? pass_item->valuestring : stored_pass;
 
-    const char *factory_pass = setting_items_get_default_value(KEY_PASS);
-    bool is_factory_pass = (factory_pass != NULL) && (strncmp(pass, factory_pass, SETTING_ITEM_MAX_STR_LEN) == 0);
-    if (!settings_request_changes_credentials(request_json) || is_factory_pass) {
+    if (!settings_request_changes_credentials(request_json)) {
         return true;
     }
     return (strncmp(login, pass, SETTING_ITEM_MAX_STR_LEN) != 0);
@@ -1116,6 +1113,7 @@ esp_err_t settings_post_handler(httpd_req_t *req)
 
     // Read before the write makes the request and the stored values equal.
     bool changes_credentials = settings_request_changes_credentials(request_json);
+    bool had_password = auth_password_is_set();
 
     // A session alone does not let anybody change the login or the password: a stolen one would
     // otherwise lock the owner out. The current password is needed, and a wrong one counts as a
@@ -1154,9 +1152,15 @@ esp_err_t settings_post_handler(httpd_req_t *req)
     }
 
     // Whoever else held a session no longer knows the login or the password: only the session
-    // that changed them stays. A request the device refused changed nothing.
+    // that changed them stays. A request the device refused changed nothing. The one that set the
+    // first password came without a session, as none was needed: it gets one, so its client is not
+    // sent to the login page by its next request.
+    char cookie_header[AUTH_COOKIE_HEADER_MAX_LEN] = {0};
     if (changes_credentials && cJSON_IsTrue(cJSON_GetObjectItem(response_json, "success"))) {
         auth_drop_other_sessions(req);
+        if (!had_password && auth_password_is_set()) {
+            (void)auth_open_session(req, cookie_header);    // logs a failure itself
+        }
     }
 
     json_utils_send_response(req, request_json, response_json);

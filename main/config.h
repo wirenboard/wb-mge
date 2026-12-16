@@ -8,8 +8,10 @@
 
 // Default values
 
+// No password: the web interface and the API are open until the user sets one (auth.c). The login
+// is not asked for then; it stays admin, as in earlier versions.
 #define DEFAULT_LOGIN               "admin"
-#define DEFAULT_PASS                "admin"
+#define DEFAULT_PASS                ""
 #define DEFAULT_WEB_PORT            "80"
 #define DEFAULT_ALLOWED_HOSTS       ""
 

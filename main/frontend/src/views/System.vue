@@ -6,6 +6,7 @@ import { useAlerts } from '@/common/alert';
 import { useChannelRelease } from '@/common/channelRelease';
 import { DeviceUpdateError, useFirmware } from '@/common/firmware';
 import { useInfo } from '@/common/info';
+import { passwordSet } from '@/common/session';
 import { SettingsRefreshError, useSettings } from '@/common/settings';
 import { useUptime } from '@/common/uptime';
 import Switch from '@/components/Switch.vue';
@@ -237,6 +238,8 @@ const cmd = async (command: string, confirmText?: string) => {
 // The device never sends the password back, so the field starts empty and only a typed one is new.
 const newPasswordEntered = computed(() => !!settings.value?.pass);
 const changesCredentials = computed(() => isChanged(['login']) || newPasswordEntered.value);
+// Without a password there is none to confirm.
+const needsCurrentPassword = computed(() => changesCredentials.value && passwordSet.value);
 const currentPassword = ref('');
 
 const updateInterface = async () => {
@@ -248,15 +251,23 @@ const updateInterface = async () => {
     if (newPasswordEntered.value) {
       json.pass = settings.value!.pass;
     }
-    if (changesCredentials.value) {
+    if (needsCurrentPassword.value) {
       json.current_pass = currentPassword.value;
     }
+    let saved = false;
     try {
       await updateSettings(json);
       currentPassword.value = '';
+      saved = true;
     } catch (err) {
-      // updateSettings() has already told the user why; the fields stay as typed for a retry.
+      // updateSettings() has already told the user why; the fields stay as typed for a retry. A
+      // failed re-read still means the device took the settings.
       console.error('Failed to save the web interface settings', err);
+      saved = err instanceof SettingsRefreshError;
+    }
+    // Had the device no password, it has answered this first one with a session for this browser.
+    if (saved && json.pass) {
+      passwordSet.value = true;
     }
   }
   changeLang(language.value);
@@ -429,7 +440,7 @@ const updateInterface = async () => {
                   @input="(ev: Event) => onCustomValidation(ev, t('wrong_password_pattern'))"
                 />
               </div>
-              <div v-if="changesCredentials" class="field">
+              <div v-if="needsCurrentPassword" class="field">
                 <label for="current-password">{{ t('current_password') }}</label>
                 <PasswordInput
                   id="current-password"

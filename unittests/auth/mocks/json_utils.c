@@ -17,7 +17,7 @@ static cJSON resp_root;
 /* What auth.c wrote into the response. */
 int mock_json_response_auth = -1;        /* value of the "auth" flag, -1 = not written */
 int mock_json_response_logout = -1;      /* value of the "logout" flag, -1 = not written */
-int mock_json_response_password_change_required = -1;  /* -1 = not written */
+int mock_json_response_password_set = -1;               /* -1 = not written */
 int mock_json_response_retry_after = -1;                 /* -1 = not written */
 const char *mock_json_response_error = NULL;
 int mock_json_utils_send_response_called = 0;
@@ -32,7 +32,7 @@ void mock_json_utils_reset(void)
 
     mock_json_response_auth = -1;
     mock_json_response_logout = -1;
-    mock_json_response_password_change_required = -1;
+    mock_json_response_password_set = -1;
     mock_json_response_retry_after = -1;
     mock_json_response_error = NULL;
     mock_json_utils_send_response_called = 0;
@@ -131,8 +131,8 @@ cJSON *cJSON_AddBoolToObject(cJSON *object, const char *name, int boolean)
     if (strcmp(name, "logout") == 0) {
         mock_json_response_logout = boolean ? 1 : 0;
     }
-    if (strcmp(name, "password_change_required") == 0) {
-        mock_json_response_password_change_required = boolean ? 1 : 0;
+    if (strcmp(name, "password_set") == 0) {
+        mock_json_response_password_set = boolean ? 1 : 0;
     }
     return &resp_root;
 }

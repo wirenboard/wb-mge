@@ -1,21 +1,47 @@
 /**
- * Unit tests for useSession() / hasSession from src/common/session.ts (P3).
+ * Unit tests for useSession() / hasSession / passwordSet from src/common/session.ts (P3).
  *
  * Covers the request-dedup behaviour that collapses the cold-load guard chain
  * (`/` -> redirect -> `/login`) into a SINGLE /session probe, plus the cached-
- * probe invalidation driven by the watch(hasSession) reset.
+ * probe invalidation driven by the watch(hasSession) reset, and whether the device
+ * has a password, as the /session answer says (P3-005 to P3-009).
  *
  * session.ts keeps module-scoped state (the cached `probe`), so each test resets
  * the module registry with vi.resetModules() and re-imports a fresh copy, the same
  * isolation strategy settings.test.ts uses.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const OFFER_STORAGE_KEY = 'wb-mge.password-offer-dismissed';
+
+// passwordOffer.ts, which session.ts imports, keeps "Not now" in localStorage; the unit tests run
+// in node, which has none.
+const makeStorage = () => {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      items.set(key, value);
+    },
+    removeItem: (key: string) => {
+      items.delete(key);
+    },
+  };
+};
 
 describe('useSession', () => {
+  let storage: ReturnType<typeof makeStorage>;
+
   // Re-create module-level state (hasSession ref + cached probe) fresh per test.
   beforeEach(() => {
     vi.resetModules();
+    storage = makeStorage();
+    vi.stubGlobal('localStorage', storage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('P3-001: a logged-out double-call dedups to ONE api(session) request', async () => {
@@ -91,35 +117,63 @@ describe('useSession', () => {
     expect(apiMock).toHaveBeenCalledTimes(2);
   });
 
-  it('P3-005: the probe takes passwordChangeRequired from the /session answer', async () => {
-    const apiMock = vi.fn().mockResolvedValue({ password_change_required: true });
+  it('P3-005: the probe takes passwordSet from the /session answer', async () => {
+    const apiMock = vi.fn().mockResolvedValue({ password_set: false });
     vi.doMock('@/utils/api', () => ({ api: apiMock }));
 
-    const { useSession, passwordChangeRequired } = await import('@/common/session');
+    const { useSession, passwordSet } = await import('@/common/session');
 
     expect(await useSession()).toBe(true);
-    expect(passwordChangeRequired.value).toBe(true);
+    expect(passwordSet.value).toBe(false);
   });
 
-  it('P3-006: an answer without the flag means no password change', async () => {
-    const apiMock = vi.fn().mockResolvedValue({ password_change_required: false });
+  it('P3-006: an answer without the flag means a password is set', async () => {
+    const apiMock = vi.fn().mockResolvedValue({});
     vi.doMock('@/utils/api', () => ({ api: apiMock }));
 
-    const { useSession, passwordChangeRequired } = await import('@/common/session');
-    passwordChangeRequired.value = true;
+    const { useSession, passwordSet } = await import('@/common/session');
+    passwordSet.value = false;
 
     expect(await useSession()).toBe(true);
-    expect(passwordChangeRequired.value).toBe(false);
+    expect(passwordSet.value).toBe(true);
   });
 
-  it('P3-007: losing the session clears passwordChangeRequired', async () => {
-    const apiMock = vi.fn().mockResolvedValue({ password_change_required: true });
+  it('P3-007: losing the session takes passwordSet back to true', async () => {
+    const apiMock = vi.fn().mockResolvedValue({ password_set: false });
     vi.doMock('@/utils/api', () => ({ api: apiMock }));
 
-    const { useSession, hasSession, passwordChangeRequired } = await import('@/common/session');
+    const { useSession, hasSession, passwordSet } = await import('@/common/session');
 
     expect(await useSession()).toBe(true);
+    expect(passwordSet.value).toBe(false);
     hasSession.value = false;
-    expect(passwordChangeRequired.value).toBe(false);
+    expect(passwordSet.value).toBe(true);
+  });
+
+  it('P3-008: a device with a password makes the browser forget "Not now"', async () => {
+    storage.setItem(OFFER_STORAGE_KEY, 'true');
+    const apiMock = vi.fn().mockResolvedValue({ password_set: true });
+    vi.doMock('@/utils/api', () => ({ api: apiMock }));
+
+    const { useSession } = await import('@/common/session');
+    const { passwordOfferDismissed } = await import('@/common/passwordOffer');
+    expect(passwordOfferDismissed.value).toBe(true);
+
+    expect(await useSession()).toBe(true);
+    expect(passwordOfferDismissed.value).toBe(false);
+    expect(storage.getItem(OFFER_STORAGE_KEY)).toBeNull();
+  });
+
+  it('P3-009: a device without a password keeps "Not now"', async () => {
+    storage.setItem(OFFER_STORAGE_KEY, 'true');
+    const apiMock = vi.fn().mockResolvedValue({ password_set: false });
+    vi.doMock('@/utils/api', () => ({ api: apiMock }));
+
+    const { useSession } = await import('@/common/session');
+    const { passwordOfferDismissed } = await import('@/common/passwordOffer');
+
+    expect(await useSession()).toBe(true);
+    expect(passwordOfferDismissed.value).toBe(true);
+    expect(storage.getItem(OFFER_STORAGE_KEY)).toBe('true');
   });
 });

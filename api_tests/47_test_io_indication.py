@@ -365,15 +365,15 @@ def _button_markers_since(offset, read_timeout=_SERIAL_SCAN_MAX_S):
 
 
 def _get_settings_after_reset(api):
-    """GET /settings, logging in again if the factory reset has ended this client's session.
+    """GET /settings, logging in again if this client's session was refused.
 
-    The reset ends every session, so from the moment it runs the cookie of this client is
-    refused with 401. The reset has also brought back the factory credentials, which the
-    client logs in with.
+    The reset ends every session, but it also leaves the device without a password, and then
+    every request is let in: the read normally goes through either way. The teardown gives the
+    device the suite's password back.
     """
     resp = api.get_settings()
     if resp.status_code == 401:
-        api.auth()
+        api.establish_password()
         resp = api.get_settings()
     return resp
 
@@ -823,9 +823,12 @@ def test_factory_reset_long_press(api):
         # Only the TRANSPORT error is swallowed. A device that is genuinely dead still goes
         # red, via the polling loop and the status-code asserts above, none of which catch.
         try:
+            # The reset has left the device without a password: give it the suite's one back
+            # first, so the tests after this one find the requests without a session refused.
+            api.establish_password()
             restore = api.update_settings(original_settings)
             if restore.status_code == 401:
-                api.auth()
+                api.establish_password()
                 restore = api.update_settings(original_settings)
         except requests.exceptions.RequestException as exc:
             print(f"Failed to restore settings after factory reset: {exc!r}")

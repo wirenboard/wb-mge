@@ -24,11 +24,12 @@ void mock_esp_random_push(uint32_t value);
 
 void mock_setting_items_reset(void);
 void mock_setting_items_set_pass(const char *pass);
+extern bool mock_setting_items_read_should_fail;
 
 void mock_http_peer_reset(void);
 void mock_http_peer_set_ipv4_client(uint8_t last_byte);
 
-extern int mock_json_response_password_change_required;
+extern int mock_json_response_password_set;
 extern int mock_json_response_retry_after;
 extern const char *mock_json_response_error;
 
@@ -280,54 +281,37 @@ void test_auth_logout_invalidates_the_session(void)
 }
 
 // ===================================================================
-// Factory password
+// Whether a password is set
 // ===================================================================
 
-void test_auth_login_with_the_factory_password_asks_for_a_new_one(void)
+void test_auth_login_reports_that_a_password_is_set(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the factory password is reported");
-    LOG_MESSAGE();
-
-    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-    mock_setting_items_set_pass("admin");
-
-    mock_json_utils_set_credentials("admin", "admin");
-    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
-
-    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_json_response_auth, "the factory password still logs in");
-    TEST_ASSERT_EQUAL_INT(1, mock_json_response_password_change_required);
-}
-
-void test_auth_login_with_a_changed_password_asks_for_nothing(void)
-{
-    LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a changed password is not reported");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a login with the password reports that one is set");
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
     (void)login_and_get_session();
 
-    TEST_ASSERT_EQUAL_INT(0, mock_json_response_password_change_required);
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_password_set);
 }
 
 void test_auth_failed_login_says_nothing_about_the_password(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a refused login does not tell whether the password is the factory one");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a refused login does not report the password state");
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-    mock_setting_items_set_pass("admin");
 
     fail_login();
-    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_password_change_required);
+    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_password_set);
 }
 
-void test_auth_session_check_reports_the_factory_password(void)
+void test_auth_session_check_reports_that_a_password_is_set(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - GET /session reports the factory password");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - GET /session with a session reports a password");
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
@@ -336,12 +320,8 @@ void test_auth_session_check_reports_the_factory_password(void)
 
     mock_json_utils_reset();
     TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
-    TEST_ASSERT_EQUAL_INT(0, mock_json_response_password_change_required);
-
-    mock_setting_items_set_pass("admin");
-    mock_json_utils_reset();
-    TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
-    TEST_ASSERT_EQUAL_INT(1, mock_json_response_password_change_required);
+    TEST_ASSERT_NULL_MESSAGE(mock_httpd_resp_set_status_last, "a live session is answered with 200");
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_password_set);
 }
 
 void test_auth_session_check_without_a_session_says_nothing(void)
@@ -351,11 +331,195 @@ void test_auth_session_check_without_a_session_says_nothing(void)
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-    mock_setting_items_set_pass("admin");
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
     TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_httpd_resp_set_status_last);
-    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_password_change_required);
+    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_password_set);
+}
+
+void test_auth_password_is_set_follows_the_stored_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - an empty stored password means none is set");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_TRUE(auth_password_is_set());
+
+    mock_setting_items_set_pass("");
+    TEST_ASSERT_FALSE(auth_password_is_set());
+}
+
+// An NVS read error must not open the device: it cannot tell whether a password is set.
+void test_auth_password_read_failure_keeps_the_device_closed(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a failed read counts as a password set");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+    mock_setting_items_read_should_fail = true;
+
+    TEST_ASSERT_TRUE(auth_password_is_set());
+    TEST_ASSERT_FALSE_MESSAGE(auth_middleware_check(&req), "a request without a session must be refused");
+    TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_httpd_resp_set_status_last);
+}
+
+// ===================================================================
+// No password: the factory state
+// ===================================================================
+
+void test_auth_without_a_password_every_request_is_let_in(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - without a password no session is needed");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+
+    TEST_ASSERT_TRUE_MESSAGE(auth_middleware_check(&req), "a request without a cookie is let in");
+    mock_esp_http_server_set_cookie("deadbeefdeadbeefdeadbeefdeadbeef");    // never issued
+    TEST_ASSERT_TRUE_MESSAGE(auth_middleware_check(&req), "so is one with an unknown session");
+    TEST_ASSERT_NULL_MESSAGE(mock_httpd_resp_set_status_last, "no 401 is sent");
+}
+
+void test_auth_middleware_asks_for_a_session_once_a_password_is_set(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the first password closes the open device");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+    TEST_ASSERT_TRUE(auth_middleware_check(&req));
+
+    mock_setting_items_set_pass("wirenboard");
+    TEST_ASSERT_FALSE(auth_middleware_check(&req));
+    TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_httpd_resp_set_status_last);
+}
+
+// Scripts written for the admin/admin of earlier versions (the production test, OTA from make)
+// log in first: their login must keep succeeding, whatever they send.
+void test_auth_login_without_a_password_lets_anybody_in(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - without a password any login succeeds, no session");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+
+    mock_json_utils_set_credentials("admin", "admin");
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_auth);
+    TEST_ASSERT_EQUAL_INT(0, mock_json_response_password_set);
+    TEST_ASSERT_NULL_MESSAGE(mock_httpd_resp_set_hdr_last_value, "no session cookie is needed, none is set");
+
+    mock_json_utils_reset();
+    mock_json_utils_set_credentials("somebody", "anything");
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_auth);
+    TEST_ASSERT_EQUAL_INT(0, mock_json_response_password_set);
+
+    mock_json_utils_reset();
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));    // no body at all: it is not read
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_auth);
+    TEST_ASSERT_EQUAL_INT(0, mock_json_utils_send_error_called);
+}
+
+void test_auth_login_without_a_password_leaves_the_wait_alone(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the open login neither waits nor clears a client's wait");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    for (int i = 0; i < LOGIN_LIMITER_FREE_ATTEMPTS; i++) {
+        fail_login();
+    }
+    TEST_ASSERT_EQUAL_INT(0, try_correct_login());
+
+    mock_setting_items_set_pass("");
+    mock_json_utils_reset();
+    mock_json_utils_set_credentials("admin", "anything");
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_auth);
+    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_retry_after);
+
+    mock_setting_items_set_pass("wirenboard");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, try_correct_login(), "the client still waits once a password is set");
+}
+
+void test_auth_session_check_without_a_password_reports_none(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - GET /session without a password answers 200 and says so");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
+    TEST_ASSERT_NULL_MESSAGE(mock_httpd_resp_set_status_last, "no 401 without a cookie");
+    TEST_ASSERT_EQUAL_INT(0, mock_json_response_password_set);
+}
+
+// The sniffer WebSocket is opened without a session then; it must not be closed for having none.
+void test_auth_every_session_is_alive_without_a_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - without a password even no session is alive");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+    auth_session_id_t id;
+    auth_request_session(&req, &id);
+    TEST_ASSERT_TRUE(auth_session_is_alive(&id));
+
+    mock_setting_items_set_pass("wirenboard");
+    TEST_ASSERT_FALSE_MESSAGE(auth_session_is_alive(&id), "the first password ends it");
+}
+
+void test_auth_no_session_is_alive_before_init_even_without_a_password(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - before auth_init() nothing is alive");
+    LOG_MESSAGE();
+
+    mock_setting_items_set_pass("");
+    auth_session_id_t id = {0};
+    TEST_ASSERT_FALSE(auth_session_is_alive(&id));
+}
+
+// ===================================================================
+// A session for whoever sets the first password
+// ===================================================================
+
+void test_auth_open_session_sets_a_working_cookie(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - auth_open_session() hands out a session in a cookie");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_esp_random_push(0x03020100);
+    mock_esp_random_push(0x07060504);
+    mock_esp_random_push(0x0B0A0908);
+    mock_esp_random_push(0x0F0E0D0C);
+
+    char cookie_header[AUTH_COOKIE_HEADER_MAX_LEN];
+    memset(cookie_header, 'x', sizeof(cookie_header));
+    TEST_ASSERT_TRUE(auth_open_session(&req, cookie_header));
+
+    TEST_ASSERT_NOT_NULL(memchr(cookie_header, '\0', sizeof(cookie_header)));
+    TEST_ASSERT_EQUAL_STRING(COOKIE_PREFIX "000102030405060708090a0b0c0d0e0f" COOKIE_ATTRIBUTES, cookie_header);
+    TEST_ASSERT_EQUAL_STRING(cookie_header, mock_httpd_resp_set_hdr_last_value);
+
+    session_cookie_t session = {0};
+    memcpy(session.hex, cookie_header + strlen(COOKIE_PREFIX), SESSION_ID_HEX_LEN);
+    TEST_ASSERT_TRUE_MESSAGE(session_is_valid(&session), "the next request with the cookie is let in");
 }
 
 // ===================================================================
@@ -731,17 +895,40 @@ static auth_current_pass_result_t check_current(const char *current_pass, uint32
     return auth_check_current_password(&req, current_pass, wait_seconds);
 }
 
-void test_auth_current_password_is_not_needed_while_it_is_the_factory_one(void)
+void test_auth_current_password_is_not_needed_without_a_password(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the factory password needs no confirmation");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - without a password there is none to confirm");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_set_pass("");
+    uint32_t wait = 0;
+
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current(NULL, &wait));
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current("anything", &wait));
+    TEST_ASSERT_EQUAL_UINT32(0, wait);
+}
+
+void test_auth_admin_is_an_ordinary_password_now(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - admin kept from an earlier version is a plain password");
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
     mock_setting_items_set_pass("admin");
     uint32_t wait = 0;
 
-    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current(NULL, &wait));
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_WRONG, check_current(NULL, &wait));
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current("admin", &wait));
+
+    mock_json_utils_reset();
+    mock_json_utils_set_credentials("admin", "admin");
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_auth);
+    TEST_ASSERT_EQUAL_INT(1, mock_json_response_password_set);
+    TEST_ASSERT_NOT_NULL_MESSAGE(mock_httpd_resp_set_hdr_last_value, "a real login opens a session");
 }
 
 void test_auth_current_password_must_match(void)
@@ -814,11 +1001,21 @@ int main(void)
     RUN_TEST(test_auth_session_of_a_request_ends_a_day_after_the_login);
     RUN_TEST(test_auth_request_without_a_session_has_none);
 
-    RUN_TEST(test_auth_login_with_the_factory_password_asks_for_a_new_one);
-    RUN_TEST(test_auth_login_with_a_changed_password_asks_for_nothing);
+    RUN_TEST(test_auth_login_reports_that_a_password_is_set);
     RUN_TEST(test_auth_failed_login_says_nothing_about_the_password);
-    RUN_TEST(test_auth_session_check_reports_the_factory_password);
+    RUN_TEST(test_auth_session_check_reports_that_a_password_is_set);
     RUN_TEST(test_auth_session_check_without_a_session_says_nothing);
+    RUN_TEST(test_auth_password_is_set_follows_the_stored_password);
+    RUN_TEST(test_auth_password_read_failure_keeps_the_device_closed);
+
+    RUN_TEST(test_auth_without_a_password_every_request_is_let_in);
+    RUN_TEST(test_auth_middleware_asks_for_a_session_once_a_password_is_set);
+    RUN_TEST(test_auth_login_without_a_password_lets_anybody_in);
+    RUN_TEST(test_auth_login_without_a_password_leaves_the_wait_alone);
+    RUN_TEST(test_auth_session_check_without_a_password_reports_none);
+    RUN_TEST(test_auth_every_session_is_alive_without_a_password);
+    RUN_TEST(test_auth_no_session_is_alive_before_init_even_without_a_password);
+    RUN_TEST(test_auth_open_session_sets_a_working_cookie);
 
     RUN_TEST(test_auth_login_locks_the_client_after_the_free_attempts);
     RUN_TEST(test_auth_login_works_again_once_the_wait_is_over);
@@ -837,7 +1034,8 @@ int main(void)
     RUN_TEST(test_auth_dropped_sessions_stay_dropped_after_a_software_restart);
     RUN_TEST(test_auth_restored_session_lives_a_day_from_the_restart);
 
-    RUN_TEST(test_auth_current_password_is_not_needed_while_it_is_the_factory_one);
+    RUN_TEST(test_auth_current_password_is_not_needed_without_a_password);
+    RUN_TEST(test_auth_admin_is_an_ordinary_password_now);
     RUN_TEST(test_auth_current_password_must_match);
     RUN_TEST(test_auth_missing_current_password_is_not_counted_as_a_guess);
     RUN_TEST(test_auth_wrong_current_passwords_share_the_login_count);

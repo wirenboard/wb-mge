@@ -5,14 +5,16 @@ export type DeepPartial<T> = T extends object ? {
 export interface Auth {
   auth: boolean;
   error?: string;
-  // Sent with a successful login: the password is still the factory one.
-  password_change_required?: boolean;
+  // Sent with a successful login. False: the device has no password and let the client in without
+  // checking anything.
+  password_set?: boolean;
   // Sent instead of checking the credentials while the client has to wait after too many failures.
   retry_after?: number;
 }
 
 export interface Session {
-  password_change_required?: boolean;
+  // False: the device has no password, and everything is open without a login.
+  password_set?: boolean;
 }
 
 export interface Uptime {

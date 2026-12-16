@@ -21,6 +21,7 @@
 #define AUTH_COOKIE_NAME        "session_id"
 #define AUTH_COOKIE_ATTRIBUTES  "; HttpOnly; SameSite=Strict; Path=/"
 #define COOKIE_MAX_LEN          (sizeof(AUTH_COOKIE_NAME "=") - 1 + AUTH_SESSION_ID_HEX_LEN + sizeof(AUTH_COOKIE_ATTRIBUTES))
+_Static_assert(COOKIE_MAX_LEN <= AUTH_COOKIE_HEADER_MAX_LEN, "the caller's buffer must hold the cookie");
 // Marks the RTC copy of the sessions as written by this firmware since the last power-up.
 #define AUTH_BACKUP_MAGIC       0x5E5510A5u
 #define AUTH_HEX_DIGITS         "0123456789abcdef"
@@ -237,20 +238,6 @@ static void drop_sessions_locked(int keep_slot)
     save_session_buf();
 }
 
-// True while the web interface password is still the factory one. The web interface then makes
-// the user set another password before anything else; the API itself keeps working, so the scripts
-// that log in with the factory password (production test, OTA from make) are not broken.
-static bool password_change_required(void)
-{
-    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
-    const char *default_pass = setting_items_get_default_value(KEY_PASS);
-
-    if ((default_pass == NULL) || (setting_items_read(KEY_PASS, pass) != ESP_OK)) {
-        return false;
-    }
-    return (strncmp(pass, default_pass, SETTING_ITEM_MAX_STR_LEN) == 0);
-}
-
 static int64_t auth_now_ms(void)
 {
     return (esp_timer_get_time() / AUTH_US_PER_MS);
@@ -299,6 +286,16 @@ static bool set_cookie_session_id(httpd_req_t *req, const auth_session_id_t *id,
 }
 
 // === PUBLIC API ===
+
+bool auth_password_is_set(void)
+{
+    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
+
+    if (setting_items_read(KEY_PASS, pass) != ESP_OK) {
+        return true;                        // cannot tell: keep it closed
+    }
+    return (pass[0] != '\0');
+}
 
 esp_err_t auth_init(void)
 {
@@ -349,6 +346,10 @@ bool auth_middleware_check(httpd_req_t *req)
     auth_session_id_t session_id = {0};
     bool valid = false;
 
+    if (!auth_password_is_set()) {
+        return true;
+    }
+
     if (get_session_id_from_cookie(req, &session_id)) {
         session_lock();
         valid = session_is_valid(&session_id);
@@ -375,6 +376,20 @@ esp_err_t auth_login_handler(httpd_req_t *req)
 
     if (req->content_len > AUTH_LOGIN_MAX_BODY_LEN) {
         return json_utils_send_error(req, "Login request is too large");
+    }
+
+    // Without a password there is nothing to check, and every request is let in without a session:
+    // any login and password succeed, so scripts written for the admin/admin of earlier versions
+    // (the production test, OTA from make) keep working. No session is opened.
+    if (!auth_password_is_set()) {
+        cJSON *open_json = cJSON_CreateObject();
+        if (open_json == NULL) {
+            return json_utils_send_error(req, "Failed to create response");
+        }
+        cJSON_AddBoolToObject(open_json, "auth", true);
+        cJSON_AddBoolToObject(open_json, "password_set", false);
+        json_utils_send_response(req, NULL, open_json);
+        return ESP_OK;
     }
 
     // A client that has to wait is refused before its credentials are even read, so a correct
@@ -437,7 +452,7 @@ esp_err_t auth_login_handler(httpd_req_t *req)
 
     cJSON_AddBoolToObject(response_json, "auth", result);
     if (result) {
-        cJSON_AddBoolToObject(response_json, "password_change_required", password_change_required());
+        cJSON_AddBoolToObject(response_json, "password_set", true);
     }
     json_utils_send_response(req, request_json, response_json);
     return ESP_OK;
@@ -480,12 +495,13 @@ esp_err_t auth_session_check_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
-    // The web interface asks here after a page reload whether the password still has to be changed.
+    // The web interface asks here after a page load whether a password is set: without one it lets
+    // the user in without a login and offers to set one.
     cJSON *response_json = cJSON_CreateObject();
     if (response_json == NULL) {
         return json_utils_send_error(req, "Failed to create response");
     }
-    cJSON_AddBoolToObject(response_json, "password_change_required", password_change_required());
+    cJSON_AddBoolToObject(response_json, "password_set", auth_password_is_set());
     json_utils_send_response(req, NULL, response_json);
     return ESP_OK;
 }
@@ -494,7 +510,7 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
                                                        uint32_t *wait_seconds)
 {
     *wait_seconds = 0;
-    if (password_change_required()) {
+    if (!auth_password_is_set()) {
         return AUTH_CURRENT_PASS_OK;
     }
 
@@ -522,6 +538,17 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
     return result;
 }
 
+bool auth_open_session(httpd_req_t *req, char *cookie_header)
+{
+    auth_session_id_t id = {0};
+
+    session_lock();
+    generate_unique_session_id(&id);
+    add_session(&id);
+    session_unlock();
+    return set_cookie_session_id(req, &id, cookie_header);
+}
+
 void auth_request_session(httpd_req_t *req, auth_session_id_t *id)
 {
     (void)get_session_id_from_cookie(req, id);
@@ -531,6 +558,9 @@ bool auth_session_is_alive(const auth_session_id_t *id)
 {
     if (session_mutex == NULL) {
         return false;
+    }
+    if (!auth_password_is_set()) {
+        return true;
     }
     session_lock();
     bool alive = session_is_valid(id);

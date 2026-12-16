@@ -20,6 +20,8 @@ extern int       mock_setting_items_save_call_count;
 void             mock_setting_items_reset(void);
 
 extern int       mock_auth_drop_other_sessions_called;
+extern int       mock_auth_open_session_called;
+extern bool      mock_auth_open_session_after_drop;
 extern const char *mock_setting_items_ap_pass_source;
 extern auth_current_pass_result_t mock_auth_check_current_password_result;
 extern uint32_t  mock_auth_check_current_password_wait;
@@ -45,6 +47,8 @@ static void reset_all(void)
     mock_setting_items_reset();
     mock_settings_update_reset();
     mock_auth_drop_other_sessions_called = 0;
+    mock_auth_open_session_called = 0;
+    mock_auth_open_session_after_drop = false;
     mock_auth_check_current_password_result = AUTH_CURRENT_PASS_OK;
     mock_auth_check_current_password_wait = 0;
     mock_auth_check_current_password_called = 0;
@@ -1351,13 +1355,16 @@ static char *read_setting(const char *key)
 }
 
 // The System page sends the password with every save of its form. A device whose password was set
-// before the length rule must still be able to save the port or the login with it.
+// before the length rule (admin, kept from an earlier version) must still be able to save the port
+// or the login with it.
 void test_unchanged_password_is_neither_revalidated_nor_rewritten(void)
 {
     LOG_MESSAGE();
     LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "An unchanged password is let through as it is");
     LOG_MESSAGE();
 
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "admin"));
+    mock_setting_items_save_call_count = 0;
     mock_setting_items_validate_error = ESP_ERR_INVALID_ARG;   // a value the rules would refuse
     cJSON *req = make_request_string("pass", "admin");          // == the stored password
     cJSON *resp = NULL;
@@ -1382,7 +1389,7 @@ void test_changed_password_is_validated(void)
 
     TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
     TEST_ASSERT_FALSE(response_success(resp));
-    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("", read_setting(KEY_PASS), "the device still has no password");
 
     cJSON_Delete(req);
     cJSON_Delete(resp);
@@ -1403,7 +1410,7 @@ void test_new_password_equal_to_the_login_is_rejected(void)
     TEST_ASSERT_FALSE(response_success(resp));
     TEST_ASSERT_EQUAL_STRING("Password must differ from the login", response_error(resp));
     TEST_ASSERT_EQUAL_STRING_MESSAGE("admin", read_setting(KEY_LOGIN), "nothing may be written");
-    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_STRING("", read_setting(KEY_PASS));
 
     cJSON_Delete(req);
     cJSON_Delete(resp);
@@ -1428,35 +1435,78 @@ void test_new_login_equal_to_the_stored_password_is_rejected(void)
     cJSON_Delete(resp);
 }
 
-// Putting the login back to "admin" while the password is still the factory "admin" returns to the
-// factory pair, which the web interface makes the user replace anyway; refusing it would strand a
-// device on a login nobody remembers.
-void test_login_back_to_admin_with_the_factory_password_is_accepted(void)
+// admin, kept as the password from an earlier version, is a password like any other now: the login
+// cannot become it.
+void test_login_equal_to_a_kept_admin_password_is_rejected(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The login can go back to admin while the password is the factory one");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The login cannot go back to admin while the password is admin");
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_LOGIN, "operator1"));
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "admin"));
     cJSON *req = make_request_string("login", "admin");
     cJSON *resp = NULL;
 
     TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
-    TEST_ASSERT_TRUE_MESSAGE(response_success(resp), response_error(resp));
-    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_LOGIN));
+    TEST_ASSERT_FALSE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("Password must differ from the login", response_error(resp));
+    TEST_ASSERT_EQUAL_STRING("operator1", read_setting(KEY_LOGIN));
 
     cJSON_Delete(req);
     cJSON_Delete(resp);
 }
 
-// admin/admin itself repeats the login. That pair is the factory one and the web interface makes
-// the user replace it, so it must not also block the rest of the System page form.
+// Without a password there is nothing for the login to repeat.
+void test_login_change_without_a_password_is_accepted(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The login can change while no password is set");
+    LOG_MESSAGE();
+
+    cJSON *req = make_request_string("login", "operator1");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_TRUE_MESSAGE(response_success(resp), response_error(resp));
+    TEST_ASSERT_EQUAL_STRING("operator1", read_setting(KEY_LOGIN));
+    TEST_ASSERT_EQUAL_STRING("", read_setting(KEY_PASS));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+// An empty password would take the device back to no password: the validator refuses it, so a
+// password cannot be removed over the API.
+void test_empty_password_cannot_replace_a_set_one(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A set password cannot be removed");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "secret123"));
+    mock_setting_items_validate_error = ESP_ERR_INVALID_ARG;   // what validate_password() says to ""
+    cJSON *req = make_request_string("pass", "");
+    cJSON *resp = NULL;
+
+    TEST_ASSERT_EQUAL(ESP_OK, settings_process_request_json(req, &resp));
+    TEST_ASSERT_FALSE(response_success(resp));
+    TEST_ASSERT_EQUAL_STRING("secret123", read_setting(KEY_PASS));
+
+    cJSON_Delete(req);
+    cJSON_Delete(resp);
+}
+
+// admin/admin, kept from an earlier version, repeats the login. The rule is checked only when the
+// request changes the credentials, so resending that pair must not block the rest of the System
+// page form.
 void test_unchanged_credentials_equal_to_each_other_do_not_block_other_settings(void)
 {
     LOG_MESSAGE();
     LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "admin/admin resent with a new port is accepted");
     LOG_MESSAGE();
 
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "admin"));
     cJSON *req = cJSON_CreateObject();
     cJSON_AddStringToObject(req, "login", "admin");
     cJSON_AddStringToObject(req, "pass", "admin");
@@ -1502,10 +1552,54 @@ void test_post_changing_the_password_drops_the_other_sessions(void)
     LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A new password ends every other session");
     LOG_MESSAGE();
 
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "secret123"));
     post_settings("{\"pass\": \"operator12\"}");
 
     TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
     TEST_ASSERT_EQUAL_INT(1, mock_auth_drop_other_sessions_called);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_auth_open_session_called,
+                                  "the session that changed the password already has one");
+}
+
+// The request that sets the first password came without a session, none being needed: it gets one,
+// or its client would be sent to the login page by its next request.
+void test_post_first_password_opens_a_session_for_the_request(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Whoever sets the first password stays logged in");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"operator\", \"pass\": \"operator12\"}");
+
+    TEST_ASSERT_EQUAL_STRING("operator", read_setting(KEY_LOGIN));
+    TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_drop_other_sessions_called);
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_open_session_called);
+    TEST_ASSERT_TRUE_MESSAGE(mock_auth_open_session_after_drop, "the new session must not be dropped with the others");
+}
+
+void test_post_refused_first_password_opens_no_session(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A refused first password leaves the device open, with no session");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"operator1\", \"pass\": \"operator1\"}");
+
+    TEST_ASSERT_EQUAL_STRING("", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_open_session_called);
+}
+
+void test_post_login_change_without_a_password_opens_no_session(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A new login alone leaves the device without a password");
+    LOG_MESSAGE();
+
+    post_settings("{\"login\": \"operator\"}");
+
+    TEST_ASSERT_EQUAL_STRING("", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_open_session_called);
 }
 
 void test_post_changing_the_login_drops_the_other_sessions(void)
@@ -1526,10 +1620,12 @@ void test_post_resending_the_stored_credentials_keeps_the_sessions(void)
     LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The System page form resends the credentials: nobody is logged out");
     LOG_MESSAGE();
 
-    post_settings("{\"login\": \"admin\", \"pass\": \"admin\", \"web_port\": 8080}");
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "operator12"));
+    post_settings("{\"login\": \"admin\", \"pass\": \"operator12\", \"web_port\": 8080}");
 
     TEST_ASSERT_EQUAL_STRING("8080", read_setting(KEY_WEB_PORT));
     TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_open_session_called);
 }
 
 void test_post_refused_credentials_change_keeps_the_sessions(void)
@@ -1681,7 +1777,7 @@ void test_post_credentials_change_with_a_wrong_current_password_is_refused(void)
     mock_auth_check_current_password_result = AUTH_CURRENT_PASS_WRONG;
     post_settings("{\"pass\": \"operator12\", \"current_pass\": \"guess\", \"hostname\": \"other\"}");
 
-    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_STRING("", read_setting(KEY_PASS));
     TEST_ASSERT_EQUAL_STRING_MESSAGE("WB-MGE", read_setting(KEY_HOSTNAME), "the rest of the request is refused too");
     TEST_ASSERT_EQUAL_INT(0, mock_auth_drop_other_sessions_called);
     TEST_ASSERT_EQUAL_STRING("Current password is wrong", mock_json_utils_last_response_error());
@@ -1697,7 +1793,7 @@ void test_post_credentials_change_while_the_client_waits_says_how_long(void)
     mock_auth_check_current_password_wait = 8;
     post_settings("{\"pass\": \"operator12\", \"current_pass\": \"admin\"}");
 
-    TEST_ASSERT_EQUAL_STRING("admin", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_STRING("", read_setting(KEY_PASS));
     TEST_ASSERT_EQUAL_STRING("Too many failed login attempts", mock_json_utils_last_response_error());
     TEST_ASSERT_EQUAL_INT(8, mock_json_utils_last_response_retry_after());
 }
@@ -1780,11 +1876,16 @@ int main(void)
     RUN_TEST(test_changed_password_is_validated);
     RUN_TEST(test_new_password_equal_to_the_login_is_rejected);
     RUN_TEST(test_new_login_equal_to_the_stored_password_is_rejected);
-    RUN_TEST(test_login_back_to_admin_with_the_factory_password_is_accepted);
+    RUN_TEST(test_login_equal_to_a_kept_admin_password_is_rejected);
+    RUN_TEST(test_login_change_without_a_password_is_accepted);
+    RUN_TEST(test_empty_password_cannot_replace_a_set_one);
     RUN_TEST(test_unchanged_credentials_equal_to_each_other_do_not_block_other_settings);
     RUN_TEST(test_new_password_different_from_the_login_is_saved);
 
     RUN_TEST(test_post_changing_the_password_drops_the_other_sessions);
+    RUN_TEST(test_post_first_password_opens_a_session_for_the_request);
+    RUN_TEST(test_post_refused_first_password_opens_no_session);
+    RUN_TEST(test_post_login_change_without_a_password_opens_no_session);
     RUN_TEST(test_post_changing_the_login_drops_the_other_sessions);
     RUN_TEST(test_post_resending_the_stored_credentials_keeps_the_sessions);
     RUN_TEST(test_post_refused_credentials_change_keeps_the_sessions);

@@ -172,7 +172,7 @@ typedef struct {
 static const mock_type_entry_t type_table[] = {
     { "hostname",           SETTING_ITEM_TYPE_STRING, "WB-MGE"            },
     { "login",              SETTING_ITEM_TYPE_STRING, "admin"             },
-    { "pass",               SETTING_ITEM_TYPE_STRING, "admin"             },
+    { "pass",               SETTING_ITEM_TYPE_STRING, ""                  },
     { "web_port",           SETTING_ITEM_TYPE_INT,    "80"                },
     { "io_bus",             SETTING_ITEM_TYPE_BOOL,   "true"              },
     { "vout",               SETTING_ITEM_TYPE_BOOL,   "true"              },

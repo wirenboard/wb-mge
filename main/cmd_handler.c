@@ -124,8 +124,8 @@ static esp_err_t cmd_execute(int cmd_code)
             result = ESP_FAIL;
         } else {
             (void)nvs_erase_wifi_driver_config();    // logs a failure itself
-            // The caller's session goes too: after the reset the web interface reloads the page and
-            // lands on the login, where the factory password asks for a new one.
+            // The caller's session goes too: after the reset the device has no password, and the
+            // web interface, reloaded, offers to set one.
             auth_drop_all_sessions();
             settings_update();
             ESP_LOGI(TAG, "All default settings applied successfully");

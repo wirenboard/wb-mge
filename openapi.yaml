@@ -31,9 +31,9 @@ paths:
         `auth: false` and the seconds left in `retry_after`. Requests without credentials are not
         counted.
 
-        A successful login reports in `password_change_required` whether the password is still the
-        factory one. The web interface then makes the user set another password before anything
-        else; the API itself is not restricted.
+        While the device has no password (from the factory, and after a factory reset) any login and
+        password succeed with `password_set: false` and no session cookie: every request is let in
+        without one then.
       security: []  # Override global security - no auth required
       requestBody:
         required: true
@@ -68,9 +68,9 @@ paths:
                   error:
                     type: string
                     maxLength: 255
-                  password_change_required:
+                  password_set:
                     type: boolean
-                    description: "Only with auth: true. The password is still the factory one."
+                    description: "Only with auth: true. False: the device has no password, nothing was checked."
                   retry_after:
                     type: integer
                     minimum: 1
@@ -81,12 +81,12 @@ paths:
                   summary: Successful authentication
                   value:
                     auth: true
-                    password_change_required: false
-                factory_password:
-                  summary: Successful authentication with the factory password
+                    password_set: true
+                no_password:
+                  summary: The device has no password
                   value:
                     auth: true
-                    password_change_required: true
+                    password_set: false
                 failure:
                   summary: Failed authentication
                   value:
@@ -116,17 +116,17 @@ paths:
       summary: Check session authentication
       responses:
         '200':
-          description: Authenticated
+          description: Authenticated, or the device has no password
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  password_change_required:
+                  password_set:
                     type: boolean
-                    description: "The password is still the factory one."
+                    description: "False: the device has no password, and every request is let in without a session."
               example:
-                password_change_required: false
+                password_set: true
         '401':
           $ref: '#/components/responses/UnauthorizedError'
 
@@ -461,7 +461,8 @@ paths:
       description: >-
         A field left out of the request keeps its stored value; this is how a client keeps a
         password it cannot read back. A request that changes the login or the password has to carry
-        the current password in current_pass, unless the factory password is still set.
+        the current password in current_pass, unless no password is set. The request that sets the
+        first password gets a session cookie in its answer.
       requestBody:
         required: true
         content:
@@ -1718,7 +1719,7 @@ components:
           pattern: '^[a-zA-Z0-9_-]+$'
           description: |
             Username, alphanumeric, underscore and hyphen. Changing it needs current_pass, unless
-            the factory password is still set.
+            no password is set.
         pass:
           type: string
           writeOnly: true
@@ -1728,17 +1729,17 @@ components:
           description: |
             Password, 8 to 31 printable ASCII characters, different from the login; otherwise the
             request is refused with success: false ("Password must differ from the login" for the
-            latter). The factory password "admin" is therefore never accepted as a new one. Sending
-            the stored password back unchanged is accepted as it is, whatever its length, and the
-            login may change while the password is still the factory one, back to "admin" included.
-            Never returned by GET /settings. Changing it needs current_pass, unless the factory
-            password is still set.
+            latter). "admin", the factory password of earlier versions, is therefore never accepted
+            as a new one, and a password cannot be removed: only a factory reset brings back the
+            device without one. Sending the stored password back unchanged is accepted as it is,
+            whatever its length. Never returned by GET /settings. Changing it needs current_pass,
+            unless no password is set.
         current_pass:
           type: string
           writeOnly: true
           description: |
             The password set now. Needed only when the request changes the login or the password
-            and the password is not the factory one; ignored otherwise and never stored.
+            and a password is set; ignored otherwise and never stored.
         wifi:
           $ref: '#/components/schemas/WiFiSettings'
         ethernet:

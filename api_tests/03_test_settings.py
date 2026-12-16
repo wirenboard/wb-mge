@@ -4,6 +4,8 @@ import time
 
 import pytest
 
+from api_client import WBMGEAPI
+
 
 FACTORY_AP_PASS_SOURCES = ("efuse", "mac")
 
@@ -15,8 +17,10 @@ def _restorable(settings):
     suite starts from the factory settings, where it is empty, so a test that sets one restores
     the empty value; a password that was set before the test cannot be read back and stays as
     the test left it.
+
+    Putting back a login a test changed needs the current password, the suite's own.
     """
-    restored = dict(settings)
+    restored = dict(settings, current_pass=WBMGEAPI.DEFAULT_PASSWORD)
     wifi = settings.get("wifi")
     if isinstance(wifi, dict) and wifi.get("sta_pass_set") is False:
         restored["wifi"] = dict(wifi, sta_pass="")
@@ -647,6 +651,7 @@ def test_validation_patterns(api):
         valid_data = {
             "hostname": "valid-hostname-123",
             "login": "valid_user_123",
+            "current_pass": WBMGEAPI.DEFAULT_PASSWORD,
             "wifi": {
                 "ap_ssid": "ValidSSID",
                 "ap_pass": "ValidPass123"
@@ -748,7 +753,7 @@ def test_wifi_password_validation(api):
         print("✓ Too-short (5-char) Wi-Fi password rejected")
 
         # Regression control: web password must still reject an empty value
-        response = api.update_settings({"pass": ""})
+        response = api.update_settings({"pass": "", "current_pass": WBMGEAPI.DEFAULT_PASSWORD})
         assert response.status_code == 200
         assert response.json().get("success") is False, \
             f"Empty web password must still be rejected: {response.json()}"

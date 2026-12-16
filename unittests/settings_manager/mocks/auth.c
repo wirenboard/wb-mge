@@ -1,5 +1,7 @@
 // Stub for auth middleware — HTTP handler tests are not the focus here.
 #include "auth.h"
+#include "setting_items.h"
+#include <stdio.h>
 #include <string.h>
 
 bool auth_middleware_check(httpd_req_t *req)
@@ -60,4 +62,29 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
     }
     *wait_seconds = mock_auth_check_current_password_wait;
     return mock_auth_check_current_password_result;
+}
+
+// As the real one: a password is set when the stored one is not empty, and an unreadable one counts
+// as set.
+bool auth_password_is_set(void)
+{
+    char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
+    if (setting_items_read(KEY_PASS, pass) != ESP_OK) {
+        return true;
+    }
+    return (pass[0] != '\0');
+}
+
+// Counts the sessions settings_post_handler() opens for the request that set the first password,
+// and whether the other sessions had been dropped by then.
+int mock_auth_open_session_called = 0;
+bool mock_auth_open_session_after_drop = false;
+
+bool auth_open_session(httpd_req_t *req, char *cookie_header)
+{
+    (void)req;
+    mock_auth_open_session_called++;
+    mock_auth_open_session_after_drop = (mock_auth_drop_other_sessions_called > 0);
+    snprintf(cookie_header, AUTH_COOKIE_HEADER_MAX_LEN, "session_id=mock");
+    return true;
 }

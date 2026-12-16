@@ -155,7 +155,7 @@ def _rearm_api_session(api, label, timeout=300):
     Uses wait_for_ready(), NOT a bare auth(): the reboot leaves the fixture session's
     HTTP keep-alive pool holding dead sockets, so a single auth() POST reuses a stale
     connection and raises RemoteDisconnected. wait_for_ready() calls reconnect() to
-    drop the stale pool and retries auth()+get_info() until the device answers.
+    drop the stale pool and retries establish_password()+get_info() until the device answers.
 
     Bounded at 300 s and non-fatal ON PURPOSE. This runs in `finally`, so when the test
     body already failed the device is probably wedged: the usual 1800 s budget would
@@ -258,7 +258,7 @@ def test_au01_session_preserved_after_sw_reboot(api, request):
     )
 
     # Re-authenticate the api fixture so subsequent tests still have a valid session
-    # (this creates a NEW session in api.session, but that is fine — old_sid was saved)
+    # (this may create a NEW session in api.session, but that is fine - old_sid was saved)
     api.wait_for_ready(timeout=1800)
 
 
@@ -490,32 +490,37 @@ def test_st01_hostname_validation(api):
         api.update_settings({"hostname": original})
 
 
+def _change_login(api, login):
+    """POST /settings with a new login and the current password a credentials change needs."""
+    return api.update_settings({"login": login, "current_pass": WBMGEAPI.DEFAULT_PASSWORD})
+
+
 def test_st02_login_validation(api):
     """ST-02: validate_login() rejects special chars; enforces 31-char max."""
     original_settings = api.get_settings().json()
     original_login = original_settings.get("login", WBMGEAPI.DEFAULT_LOGIN)
     try:
         # @ is not allowed in login
-        resp = api.update_settings({"login": "admin@test"})
+        resp = _change_login(api, "admin@test")
         assert resp.status_code == 200
         assert resp.json().get("success") is False, \
             "Login with @ should be rejected"
 
         # Dot is not allowed in login
-        resp = api.update_settings({"login": "admin.test"})
+        resp = _change_login(api, "admin.test")
         assert resp.status_code == 200
         assert resp.json().get("success") is False, \
             "Login with dot should be rejected"
 
         # Exclamation mark is not allowed in login
-        resp = api.update_settings({"login": "admin!test"})
+        resp = _change_login(api, "admin!test")
         assert resp.status_code == 200
         assert resp.json().get("success") is False, \
             "Login with ! should be rejected"
 
         # Exactly 31 chars — at the limit; allowed chars: a-z, A-Z, 0-9, _, -
         new_login = "a" * 31
-        resp = api.update_settings({"login": new_login})
+        resp = _change_login(api, new_login)
         assert resp.status_code == 200
         assert resp.json().get("success") is True, \
             "Login of exactly 31 chars should be accepted"
@@ -524,54 +529,65 @@ def test_st02_login_validation(api):
         assert saved == new_login, f"Expected saved login '{new_login}', got '{saved}'"
 
         # 32 chars — one over the limit
-        resp = api.update_settings({"login": "a" * 32})
+        resp = _change_login(api, "a" * 32)
         assert resp.status_code == 200
         assert resp.json().get("success") is False, \
             "Login of 32 chars should be rejected (max is 31)"
 
     finally:
-        api.update_settings({"login": original_login})
+        _change_login(api, original_login)
 
 
 def test_st03_password_empty_rejected(api):
-    """ST-03: Empty password must be rejected (validates the validate_password() bug fix)."""
+    """ST-03: Empty password must be rejected: the password cannot be removed over the API."""
     # Attempt to set an empty password
-    resp = api.update_settings({"pass": ""})
+    resp = api.update_settings({"pass": "", "current_pass": WBMGEAPI.DEFAULT_PASSWORD})
     assert resp.status_code == 200
     assert resp.json().get("success") is False, \
         "Empty password must be rejected by validate_password()"
 
-    # GET /settings does not return the password; the session says the factory one is still set.
-    assert api.get_session().json().get("password_change_required") is True, \
-        "Password must remain unchanged (equal to default) after rejecting empty password"
+    # GET /settings does not return the password; the session says one is still set, and it is
+    # still the one the suite set.
+    assert api.get_session().json().get("password_set") is True, \
+        "Password must stay set after rejecting the empty password"
+    resp = requests.post(f"{api.base_url}/auth",
+                         json={"login": WBMGEAPI.DEFAULT_LOGIN, "pass": WBMGEAPI.DEFAULT_PASSWORD}, timeout=10)
+    assert resp.json().get("auth") is True, "Password must remain unchanged after rejecting the empty one"
 
 
 def test_st04_set_default_settings_restores_credentials(api):
-    """ST-04: POST /cmd set_default_settings resets login and pass to 'admin'."""
+    """ST-04: POST /cmd set_default_settings resets the login to 'admin' and removes the password."""
     original_settings = api.get_settings().json()
     try:
         # Change both login and pass to non-default values
-        resp = api.update_settings({"login": "testuser123"})
+        resp = _change_login(api, "testuser123")
         assert resp.status_code == 200
         assert resp.json().get("success") is True, "Login update should succeed"
 
-        resp = api.update_settings({"pass": "testpass123"})
+        resp = api.update_settings({"pass": "testpass123", "current_pass": WBMGEAPI.DEFAULT_PASSWORD})
         assert resp.status_code == 200
         assert resp.json().get("success") is True, "Password update should succeed"
 
-        # Reset to factory defaults
-        api.execute_command("set_default_settings")
+        # Reset to factory defaults with a request of its own: execute_command() would give the
+        # device the suite's password back at once, before the factory state could be looked at.
+        resp = requests.post(f"{api.base_url}/cmd", json={"cmd": "set_default_settings"},
+                             cookies=api.session.cookies, timeout=30)
+        assert resp.status_code == 200, f"set_default_settings failed: {resp.status_code} {resp.text}"
 
-        # The reset ends every session; execute_command() has logged in again with the factory
-        # credentials, so the settings can be read straight away.
-        settings = api.get_settings().json()
+        # Without a password every request is let in, a session or not.
+        plain = requests.Session()
+        resp = plain.get(f"{api.base_url}/session", timeout=10)
+        assert resp.status_code == 200 and resp.json() == {"password_set": False}, \
+            f"The password must be removed by set_default_settings: {resp.status_code} {resp.text}"
+        settings = plain.get(f"{api.base_url}/settings", timeout=30).json()
         assert settings.get("login") == WBMGEAPI.DEFAULT_LOGIN, \
             f"Login must be reset to '{WBMGEAPI.DEFAULT_LOGIN}' after set_default_settings"
-        assert api.get_session().json().get("password_change_required") is True, \
-            f"Password must be reset to '{WBMGEAPI.DEFAULT_PASSWORD}' after set_default_settings"
 
     finally:
-        # Restore original settings in the session execute_command() opened after the reset
+        # Whatever the test left, no password or its own login and password, a factory reset leads
+        # back (this client's session stays valid until then), and execute_command() gives the
+        # device the suite's password again.
+        api.execute_command("set_default_settings")
         api.update_settings(original_settings)
 
 

@@ -1353,9 +1353,8 @@ def api(request, qemu_process):
     if not quick_connection_test(base_url):
         pytest.exit("Preliminary connection check failed — check network connection", returncode=1)
 
-    response = client.auth()
-    assert response.status_code == 200
-    assert response.json()["auth"] == True, "Initial authentication failed"
+    # A device without a password, as it comes from the factory, is given the suite's one first.
+    assert client.establish_password(), "Initial authentication failed"
 
     return client
 

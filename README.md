@@ -386,7 +386,7 @@ make ota-flash OTA_HOST=192.168.1.1 OTA_USER=admin OTA_PASS=admin
 | -------- | ------- | ------- |
 | `OTA_HOST` | `192.168.1.1` | address of the device's web interface |
 | `OTA_USER` | `admin` | web-interface login |
-| `OTA_PASS` | `admin` | web-interface password |
+| `OTA_PASS` | `admin` | web-interface password; a device without one takes any |
 
 The target uploads `release/<RELEASE_FILE_NAME>` and builds nothing itself — run `make` first; its
 `prepare_release` step is what puts the image into `release/`. The directory is hard-coded in the
@@ -625,18 +625,23 @@ take, a request it cannot parse) carry the same headers.
 
 ## Logging In to the Web Interface
 
-The factory login and password are `admin`/`admin`. After a login with the factory password the
-web interface asks for a new one at once and lets the user go nowhere else until it is changed.
-The API keeps working as before: scripts that log in with the factory password are not broken, and
-`POST /auth` and `GET /session` report it in `password_change_required`.
+From the factory the device has no password: the web interface and the API are open to anyone on
+the network. On the first visit the web interface offers to set a username and a password; "Not
+now" skips it, and the browser remembers that, so the offer comes once per browser. They can also
+be set on the System page at any time. `GET /session` answers `password_set: false` without a
+session, and `POST /auth` lets any login and password in without one, so scripts written for the
+`admin`/`admin` of earlier versions keep working. The request that sets the first password gets a
+session cookie in its answer.
 
-A new password is 8 to 31 printable ASCII characters and differs from the login, so `admin` cannot
-be set again; only a factory reset of the settings (the Config button or the
-`set_default_settings` command) brings it back.
+A device updated from an earlier version keeps its password, `admin` included.
+
+A password is 8 to 31 printable ASCII characters and differs from the login, so `admin` cannot be
+set again. A password cannot be removed; only a factory reset of the settings (the Config button
+or the `set_default_settings` command) brings the no-password state back.
 
 Changing the login or the password needs the current password: the System page asks for it, and
-the API takes it in `current_pass` of `POST /settings`. It is not needed while the factory password
-is set. A wrong current password counts as a failed login.
+the API takes it in `current_pass` of `POST /settings`. It is not needed while no password is set.
+A wrong current password counts as a failed login.
 
 `GET /settings` returns no passwords: neither that of the web interface nor those of the Wi-Fi
 access point and of the Wi-Fi network the device joins. `wifi.ap_pass_set` and `wifi.sta_pass_set`

@@ -1,25 +1,31 @@
 /**
  * Integration tests for Login.vue: the login form, the wait after too many failed attempts and the
- * step that replaces the factory password. The device (api) and the alerts are stubbed.
+ * offer to set a username and password on a device that has no password. The device (api), the
+ * alerts and localStorage are stubbed.
  *
- * LOGIN-I-001 — a login without the password flag goes straight to the requested page.
- * LOGIN-I-002 — a login with the factory password stays on the page and asks for a new password.
- * LOGIN-I-003 — a refused login that carries retry_after says how long to wait, not "wrong password".
- * LOGIN-I-004 — the new password can only be saved once it is long enough and repeated, and a
- *               repeat that differs is named.
- * LOGIN-I-005 — saving the new password posts it alone to /settings, clears the flag and goes on to
- *               the requested page.
- * LOGIN-I-006 — a refusal of the device is shown in words and keeps the user on the page.
- * LOGIN-I-007 — after a page reload with the flag still set the page opens on the new-password step.
- * LOGIN-I-008 — a new password equal to the username typed at login is refused on the page.
+ * LOGIN-I-001 - a login on a device with a password goes straight to the requested page.
+ * LOGIN-I-002 - a login answered "no password set" records it and goes on; the router guard, not
+ *               this page, brings the offer back.
+ * LOGIN-I-003 - a refused login that carries retry_after says how long to wait, not "wrong password".
+ * LOGIN-I-004 - a device without a password gets the offer: username, password, repeat, "Not now",
+ *               and no sign-in form and no logout link.
+ * LOGIN-I-005 - the credentials can only be saved once the username is valid and the password is long
+ *               enough and repeated; a wrong username and a repeat that differs are named.
+ * LOGIN-I-006 - a password equal to the username is refused on the page.
+ * LOGIN-I-007 - saving posts the username and password to /settings (the device answers with the
+ *               session cookie, so no login follows), records the password and goes on.
+ * LOGIN-I-008 - a refusal of the device is shown in words and keeps the offer on the page.
+ * LOGIN-I-009 - "Not now" is kept in this browser and goes on to the requested page, posting nothing.
+ * LOGIN-I-010 - once the offer was declined in this browser, the page shows the sign-in form.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import { messages } from '@/i18n/messages';
-import { hasSession, passwordChangeRequired } from '@/common/session';
+import { passwordOfferDismissed } from '@/common/passwordOffer';
+import { hasSession, passwordSet } from '@/common/session';
 
 const { apiMock, showAlertMock, ApiErrorMock } = vi.hoisted(() => {
   class ApiErrorMock extends Error {
@@ -75,14 +81,20 @@ const mountLogin = async () => {
   return { wrapper, router };
 };
 
-const signIn = async (wrapper: Awaited<ReturnType<typeof mountLogin>>['wrapper'], login = 'admin', pass = 'admin') => {
+const signIn = async (wrapper: Awaited<ReturnType<typeof mountLogin>>['wrapper'], login = 'admin', pass = 'operator12') => {
   await wrapper.find('#username').setValue(login);
   await wrapper.find('#password').setValue(pass);
   await wrapper.find('form').trigger('submit');
   await flushPromises();
 };
 
-const fillNewPassword = async (wrapper: Awaited<ReturnType<typeof mountLogin>>['wrapper'], pass: string, repeat = pass) => {
+const fillCredentials = async (
+  wrapper: Awaited<ReturnType<typeof mountLogin>>['wrapper'],
+  login: string,
+  pass: string,
+  repeat = pass,
+) => {
+  await wrapper.find('#new-username').setValue(login);
   await wrapper.find('#new-password').setValue(pass);
   await wrapper.find('#repeat-password').setValue(repeat);
 };
@@ -90,36 +102,65 @@ const fillNewPassword = async (wrapper: Awaited<ReturnType<typeof mountLogin>>['
 const saveButton = (wrapper: Awaited<ReturnType<typeof mountLogin>>['wrapper']) =>
   wrapper.find('button[type="submit"]').element as HTMLButtonElement;
 
+const OFFER_STORAGE_KEY = 'wb-mge.password-offer-dismissed';
+
+const makeStorage = () => {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      items.set(key, value);
+    },
+    removeItem: (key: string) => {
+      items.delete(key);
+    },
+  };
+};
+
+// The state the page opens in on a device without a password: /session answered 200 with
+// password_set false and the offer was not declined in this browser.
+const openWithoutPassword = () => {
+  hasSession.value = true;
+  passwordSet.value = false;
+};
+
 describe('Login.vue', () => {
+  let storage: ReturnType<typeof makeStorage>;
+
   beforeEach(() => {
     apiMock.mockReset();
     showAlertMock.mockReset();
     hasSession.value = false;
-    passwordChangeRequired.value = false;
+    passwordSet.value = true;
+    passwordOfferDismissed.value = false;
+    storage = makeStorage();
+    vi.stubGlobal('localStorage', storage);
   });
 
-  it('LOGIN-I-001: a login with a changed password goes to the requested page', async () => {
-    answer({ hostname: { hostname: 'wb-mge' }, auth: { auth: true, password_change_required: false } });
-    const { wrapper, router } = await mountLogin();
-
-    await signIn(wrapper, 'admin', 'operator12');
-
-    expect(router.currentRoute.value.path).toBe('/system');
-    expect(wrapper.find('#new-password').exists()).toBe(false);
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  it('LOGIN-I-002: a login with the factory password asks for a new one', async () => {
-    answer({ hostname: { hostname: 'wb-mge' }, auth: { auth: true, password_change_required: true } });
+  it('LOGIN-I-001: a login on a device with a password goes to the requested page', async () => {
+    answer({ hostname: { hostname: 'wb-mge' }, auth: { auth: true, password_set: true } });
     const { wrapper, router } = await mountLogin();
 
     await signIn(wrapper);
 
-    expect(router.currentRoute.value.path).toBe('/login');
+    expect(router.currentRoute.value.path).toBe('/system');
     expect(hasSession.value).toBe(true);
-    expect(wrapper.find('#new-password').exists()).toBe(true);
-    expect(wrapper.find('#repeat-password').exists()).toBe(true);
-    expect(wrapper.find('#password').exists()).toBe(false);
-    expect(wrapper.text()).toContain('Set your own password');
+    expect(passwordSet.value).toBe(true);
+  });
+
+  it('LOGIN-I-002: a login answered "no password set" records it and goes on', async () => {
+    answer({ hostname: { hostname: 'wb-mge' }, auth: { auth: true, password_set: false } });
+    const { wrapper, router } = await mountLogin();
+
+    await signIn(wrapper, 'admin', 'admin');
+
+    expect(hasSession.value).toBe(true);
+    expect(passwordSet.value).toBe(false);
+    expect(router.currentRoute.value.path).toBe('/system');
   });
 
   it('LOGIN-I-003: a client that has to wait is told for how long', async () => {
@@ -135,81 +176,119 @@ describe('Login.vue', () => {
     expect(hasSession.value).toBe(false);
   });
 
-  it('LOGIN-I-004: the new password is checked before it can be saved', async () => {
-    answer({ hostname: { hostname: 'wb-mge' }, auth: { auth: true, password_change_required: true } });
-    const { wrapper } = await mountLogin();
-    await signIn(wrapper);
+  it('LOGIN-I-004: a device without a password gets the offer', async () => {
+    answer({ hostname: { hostname: 'wb-mge' } });
+    openWithoutPassword();
 
-    await fillNewPassword(wrapper, 'short1');
+    const { wrapper } = await mountLogin();
+
+    expect(wrapper.text()).toContain('Set a username and password');
+    expect(wrapper.find('#new-username').exists()).toBe(true);
+    expect(wrapper.find('#new-password').exists()).toBe(true);
+    expect(wrapper.find('#repeat-password').exists()).toBe(true);
+    expect(wrapper.find('.login-decline').text()).toBe('Not now');
+    expect(wrapper.find('#username').exists()).toBe(false);
+    expect(wrapper.find('#password').exists()).toBe(false);
+    expect(wrapper.find('a[href="/logout"]').exists()).toBe(false);
+  });
+
+  it('LOGIN-I-005: the credentials are checked before they can be saved', async () => {
+    answer({ hostname: { hostname: 'wb-mge' } });
+    openWithoutPassword();
+    const { wrapper } = await mountLogin();
+
     expect(saveButton(wrapper).disabled).toBe(true);
 
-    await fillNewPassword(wrapper, 'operator12', 'operator13');
+    await fillCredentials(wrapper, 'operator', 'short1');
+    expect(saveButton(wrapper).disabled).toBe(true);
+
+    await fillCredentials(wrapper, 'operator', 'operator12', 'operator13');
     expect(saveButton(wrapper).disabled).toBe(true);
     expect(wrapper.find('.login-problem').text()).toBe('The passwords do not match');
 
-    await fillNewPassword(wrapper, 'operator12');
+    await fillCredentials(wrapper, 'oper ator', 'operator12');
+    expect(saveButton(wrapper).disabled).toBe(true);
+    expect(wrapper.find('.login-problem').text()).toBe('Username: Latin letters, digits, hyphens and underscores');
+
+    await fillCredentials(wrapper, '', 'operator12');
+    expect(saveButton(wrapper).disabled).toBe(true);
+
+    await fillCredentials(wrapper, 'operator', 'operator12');
     expect(saveButton(wrapper).disabled).toBe(false);
     expect(wrapper.find('.login-problem').exists()).toBe(false);
   });
 
-  it('LOGIN-I-008: a new password equal to the username is refused on the page', async () => {
-    answer({ hostname: { hostname: 'wb-mge' }, auth: { auth: true, password_change_required: true } });
+  it('LOGIN-I-006: a password equal to the username is refused on the page', async () => {
+    answer({ hostname: { hostname: 'wb-mge' } });
+    openWithoutPassword();
     const { wrapper } = await mountLogin();
-    await signIn(wrapper, 'operator12', 'admin');
 
-    await fillNewPassword(wrapper, 'operator12');
+    await fillCredentials(wrapper, 'operator12', 'operator12');
 
     expect(saveButton(wrapper).disabled).toBe(true);
     expect(wrapper.find('.login-problem').text()).toBe('The password must differ from the username');
   });
 
-  it('LOGIN-I-005: saving the new password posts it and goes on', async () => {
-    answer({
-      hostname: { hostname: 'wb-mge' },
-      auth: { auth: true, password_change_required: true },
-      settings: { success: true },
-    });
+  it('LOGIN-I-007: saving posts the credentials and goes on', async () => {
+    answer({ hostname: { hostname: 'wb-mge' }, settings: { success: true } });
+    openWithoutPassword();
     const { wrapper, router } = await mountLogin();
-    await signIn(wrapper);
 
-    await fillNewPassword(wrapper, 'operator12');
+    await fillCredentials(wrapper, 'operator', 'operator12');
     await wrapper.find('form').trigger('submit');
     await flushPromises();
 
-    expect(apiMock).toHaveBeenCalledWith('settings', { method: 'POST', json: { pass: 'operator12' } });
-    expect(passwordChangeRequired.value).toBe(false);
+    expect(apiMock).toHaveBeenCalledWith('settings', {
+      method: 'POST',
+      json: { login: 'operator', pass: 'operator12' },
+    });
+    expect(apiMock).not.toHaveBeenCalledWith('auth', expect.anything());
+    expect(passwordSet.value).toBe(true);
     expect(router.currentRoute.value.path).toBe('/system');
   });
 
-  it('LOGIN-I-006: a refusal of the device is reported and the step stays', async () => {
+  it('LOGIN-I-008: a refusal of the device is reported and the offer stays', async () => {
     answer({
       hostname: { hostname: 'wb-mge' },
-      auth: { auth: true, password_change_required: true },
       settings: () => {
         throw new ApiErrorMock('Password must differ from the login');
       },
     });
+    openWithoutPassword();
     const { wrapper, router } = await mountLogin();
-    await signIn(wrapper);
 
-    await fillNewPassword(wrapper, 'operator12');
+    await fillCredentials(wrapper, 'operator', 'operator12');
     await wrapper.find('form').trigger('submit');
     await flushPromises();
 
     expect(showAlertMock).toHaveBeenCalledWith('The password must differ from the username');
-    expect(passwordChangeRequired.value).toBe(true);
+    expect(passwordSet.value).toBe(false);
     expect(router.currentRoute.value.path).toBe('/login');
     expect(wrapper.find('#new-password').exists()).toBe(true);
   });
 
-  it('LOGIN-I-007: a reload with the flag still set opens on the new-password step', async () => {
+  it('LOGIN-I-009: "Not now" is kept in this browser and goes on without posting', async () => {
     answer({ hostname: { hostname: 'wb-mge' } });
-    hasSession.value = true;
-    passwordChangeRequired.value = true;
+    openWithoutPassword();
+    const { wrapper, router } = await mountLogin();
+
+    await wrapper.find('.login-decline').trigger('click');
+    await flushPromises();
+
+    expect(passwordOfferDismissed.value).toBe(true);
+    expect(storage.getItem(OFFER_STORAGE_KEY)).toBe('true');
+    expect(apiMock).not.toHaveBeenCalledWith('settings', expect.anything());
+    expect(router.currentRoute.value.path).toBe('/system');
+  });
+
+  it('LOGIN-I-010: once the offer was declined the page shows the sign-in form', async () => {
+    answer({ hostname: { hostname: 'wb-mge' } });
+    openWithoutPassword();
+    passwordOfferDismissed.value = true;
 
     const { wrapper } = await mountLogin();
 
-    expect(wrapper.find('#new-password').exists()).toBe(true);
-    expect(wrapper.find('a[href="/logout"]').exists()).toBe(true);
+    expect(wrapper.find('#username').exists()).toBe(true);
+    expect(wrapper.find('#new-username').exists()).toBe(false);
   });
 });

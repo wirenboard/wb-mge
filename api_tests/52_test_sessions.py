@@ -7,7 +7,9 @@ on logout, when ten newer logins push it out, and when the sessions are dropped:
 - a change of the login or the password ends every session except the one that made it;
   resending the stored credentials, as the System page does with the login on every save, changes
   nothing;
-- a factory reset of the settings ends every session, the caller's too.
+- a factory reset of the settings ends every session, the caller's too. It also leaves the device
+  without a password, when every request is let in, so the ended sessions show only once a
+  password is set again.
 
 The sniffer WebSocket checks the session only when it is opened, so the device closes it once that
 session ends: a stolen or forgotten session must not keep watching the bus after the owner logged
@@ -41,7 +43,9 @@ def _session_status(api, session):
     return session.get(f"{api.base_url}/session", timeout=10).status_code
 
 
-def _restore_factory_credentials(api, snapshot):
+def _restore_suite_credentials(api, snapshot):
+    """A factory reset leads back whatever password the test left; execute_command() then gives the
+    device the suite's one again, and every other setting is put back from the snapshot."""
     resp = api.execute_command("set_default_settings")
     assert resp.status_code == 200, f"set_default_settings failed: {resp.status_code} {resp.text}"
     resp = api.update_settings(snapshot)
@@ -99,13 +103,13 @@ def test_password_change_ends_every_other_session(api):
     snapshot = api.get_settings().json()
     other = _login(api)
     try:
-        resp = api.update_settings({"pass": NEW_PASSWORD})
+        resp = api.update_settings({"pass": NEW_PASSWORD, "current_pass": WBMGEAPI.DEFAULT_PASSWORD})
         assert resp.status_code == 200 and resp.json().get("success") is True, resp.text
 
         assert _session_status(api, other) == 401, "the other session must end with the old password"
         assert api.get_session().status_code == 200, "the session that changed the password stays"
     finally:
-        _restore_factory_credentials(api, snapshot)
+        _restore_suite_credentials(api, snapshot)
 
 
 def test_resending_the_stored_credentials_keeps_every_session(api):
@@ -125,11 +129,14 @@ def test_factory_reset_ends_every_session_including_the_callers(api):
         resp = caller.post(f"{api.base_url}/cmd", json={"cmd": "set_default_settings"}, timeout=30)
         assert resp.status_code == 200, resp.text
 
+        resp = requests.get(f"{api.base_url}/session", timeout=10)
+        assert resp.status_code == 200 and resp.json() == {"password_set": False}, resp.text
+        assert api.establish_password(), "cannot give the device the suite's password back"
+
         assert _session_status(api, caller) == 401, "the reset ends the session that asked for it"
         assert _session_status(api, other) == 401
-        assert api.get_session().status_code == 401
     finally:
-        assert api.auth().json().get("auth") is True
+        assert api.establish_password()
         resp = api.update_settings(snapshot)
         assert resp.status_code == 200 and resp.json().get("success") is True, resp.text
 
@@ -141,7 +148,7 @@ def test_password_change_closes_the_sniffer_websocket(api):
     try:
         assert not _closed_by_server(ws, 2), "the WebSocket must be open before the change"
 
-        resp = api.update_settings({"pass": NEW_PASSWORD})
+        resp = api.update_settings({"pass": NEW_PASSWORD, "current_pass": WBMGEAPI.DEFAULT_PASSWORD})
         assert resp.status_code == 200 and resp.json().get("success") is True, resp.text
 
         assert _closed_by_server(ws, 15), "the WebSocket of a dropped session must be closed"
@@ -150,7 +157,7 @@ def test_password_change_closes_the_sniffer_websocket(api):
             ws.close()
         except Exception:
             pass
-        _restore_factory_credentials(api, snapshot)
+        _restore_suite_credentials(api, snapshot)
 
 
 def test_logout_closes_the_sniffer_websocket_of_that_session_only(api):

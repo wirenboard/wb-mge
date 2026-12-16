@@ -103,11 +103,11 @@ def test_session_management(api):
     """Session management test"""
     response = api.get_session()
     assert response.status_code == 200
-    # The web interface reads here, after a page reload, whether the factory password is still set.
-    assert response.json() == {"password_change_required": True}, (
-        f"GET /session must report the factory password, got {response.content[:80]!r}"
+    # The web interface reads here, after a page load, whether a password is set.
+    assert response.json() == {"password_set": True}, (
+        f"GET /session must report the password set, got {response.content[:80]!r}"
     )
-    print("✓ Session status check works and reports the factory password")
+    print("✓ Session status check works and reports the password set")
 
     response = api.logout()
     assert response.status_code == 200
@@ -130,13 +130,13 @@ def test_password_change_flow(api):
     response = api.get_settings()
     assert response.status_code == 200
     settings = response.json()
-    original_login = settings.get("login", "admin")
-    # GET /settings never carries the password; the suite runs with the factory one.
+    original_login = settings.get("login", WBMGEAPI.DEFAULT_LOGIN)
+    # GET /settings never carries the password; the suite runs with its own.
     original_password = WBMGEAPI.DEFAULT_PASSWORD
     new_password = "NewTestPass123"
 
     try:
-        response = api.update_settings({"pass": new_password})
+        response = api.update_settings({"pass": new_password, "current_pass": original_password})
         assert response.status_code == 200
         assert response.json().get("success") == True
         print(f"✓ Password change accepted (new pass: {new_password})")
@@ -164,8 +164,9 @@ def test_password_change_flow(api):
         print("✓ New password accepted for re-authentication")
 
     finally:
-        # The factory password is too short to be set again, so the way back to it is the factory
-        # reset of the settings; every other setting is then put back as it was.
+        # The factory reset is the way back that works whichever password the test left: it leaves
+        # the device without one, execute_command() gives it the suite's password again, and every
+        # other setting is then put back as it was.
         try:
             response = api.execute_command("set_default_settings")
             assert response.status_code == 200, f"set_default_settings: {response.status_code}"

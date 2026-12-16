@@ -7,8 +7,8 @@ For the access point password it also reports where it comes from, in wifi.ap_pa
 for the factory one from eFuse, "mac" for the one derived from the MAC on devices without it, "user"
 for any other. The production test checks with it that a device uses the password from eFuse.
 
-Changing the login or the password needs the current password in current_pass, unless the factory
-password is still set. A wrong one counts as a failed login of the client, so the same wait as at
+Changing the login or the password needs the current password in current_pass, unless no password
+is set yet. A wrong one counts as a failed login of the client, so the same wait as at
 POST /auth slows down guessing through this request.
 
 JSON answers carry Cache-Control: no-store, so browsers and proxies do not keep them.
@@ -68,9 +68,9 @@ def _wait_out_and_log_in(api, password):
         time.sleep(data.get("retry_after", 1))
 
 
-def _restore_factory_credentials(api, snapshot):
-    """The factory password is too short to be set again, so the way back to it is the factory reset
-    of the settings; every other setting is then put back from the snapshot."""
+def _restore_suite_credentials(api, snapshot):
+    """A factory reset leads back whatever password the test left; execute_command() then gives the
+    device the suite's one again, and every other setting is put back from the snapshot."""
     resp = api.execute_command("set_default_settings")
     assert resp.status_code == 200, f"set_default_settings failed: {resp.status_code} {resp.text}"
     resp = api.update_settings(snapshot)
@@ -161,7 +161,7 @@ def test_access_point_password_is_reported_by_its_source(api):
         assert api.get_settings().json()["wifi"]["ap_pass_source"] == factory["ap_pass_source"], \
             "a factory reset brings the factory password back"
     finally:
-        _restore_factory_credentials(api, snapshot)
+        _restore_suite_credentials(api, snapshot)
 
 
 def test_credentials_change_needs_the_current_password(api):
@@ -169,7 +169,10 @@ def test_credentials_change_needs_the_current_password(api):
     password = WBMGEAPI.DEFAULT_PASSWORD
     try:
         data = _change_settings(api, {"pass": NEW_PASSWORD})
-        assert data.get("success") is True, f"the factory password needs no confirmation: {data}"
+        assert data == {"success": False, "error": WRONG_CURRENT_ERROR}, data
+
+        data = _change_settings(api, {"pass": NEW_PASSWORD, "current_pass": password})
+        assert data.get("success") is True, data
         password = NEW_PASSWORD
 
         data = _change_settings(api, {"pass": OTHER_PASSWORD})
@@ -190,14 +193,14 @@ def test_credentials_change_needs_the_current_password(api):
         assert _post_auth(api, OTHER_PASSWORD).get("auth") is True
     finally:
         _wait_out_and_log_in(api, password)
-        _restore_factory_credentials(api, snapshot)
+        _restore_suite_credentials(api, snapshot)
 
 
 def test_wrong_current_password_counts_as_a_failed_login(api):
     snapshot = api.get_settings().json()
     password = WBMGEAPI.DEFAULT_PASSWORD
     try:
-        assert _change_settings(api, {"pass": NEW_PASSWORD}).get("success") is True
+        assert _change_settings(api, {"pass": NEW_PASSWORD, "current_pass": password}).get("success") is True
         password = NEW_PASSWORD
 
         # Every POST /settings may wait up to 1 s behind the previous one, too long for the 1 s and
@@ -227,14 +230,14 @@ def test_wrong_current_password_counts_as_a_failed_login(api):
         password = OTHER_PASSWORD
     finally:
         _wait_out_and_log_in(api, password)
-        _restore_factory_credentials(api, snapshot)
+        _restore_suite_credentials(api, snapshot)
 
 
 def test_settings_file_of_an_older_firmware_loads(api):
     snapshot = api.get_settings().json()
     password = WBMGEAPI.DEFAULT_PASSWORD
     try:
-        assert _change_settings(api, {"pass": NEW_PASSWORD}).get("success") is True
+        assert _change_settings(api, {"pass": NEW_PASSWORD, "current_pass": password}).get("success") is True
         password = NEW_PASSWORD
 
         # What the web interface sends for this file: everything but the access point password,
@@ -259,8 +262,4 @@ def test_settings_file_of_an_older_firmware_loads(api):
         assert loaded["rs485_1"]["port_mode"] == body["rs485_1"]["port_mode"]
     finally:
         _wait_out_and_log_in(api, password)
-        resp = api.execute_command("set_default_settings")
-        assert resp.status_code == 200, f"set_default_settings failed: {resp.status_code} {resp.text}"
-        assert api.auth().json().get("auth") is True, "the reset ends the session, log in again"
-        resp = api.update_settings(snapshot)
-        assert resp.status_code == 200 and resp.json().get("success") is True, resp.text
+        _restore_suite_credentials(api, snapshot)

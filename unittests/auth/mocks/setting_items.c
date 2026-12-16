@@ -27,7 +27,7 @@ esp_err_t setting_items_read(const char *key, char *value)
 const char *setting_items_get_default_value(const char *key)
 {
     if (strcmp(key, KEY_PASS) == 0) {
-        return "admin";
+        return "";          // the factory state: no password
     }
     if (strcmp(key, KEY_LOGIN) == 0) {
         return "admin";

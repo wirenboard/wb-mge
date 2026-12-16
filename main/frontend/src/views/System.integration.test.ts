@@ -40,6 +40,8 @@
  * SYS-I-017 — the password field starts empty (the device never sends the password); typing a new
  *              one asks for the current password and sends both.
  * SYS-I-018 — saving only the port sends neither password and asks for none.
+ * SYS-I-020 - on a device without a password there is no current password to ask for and no logout
+ *              link; saving the first password sends it alone and marks the password set.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -50,6 +52,7 @@ import { createRouter, createMemoryHistory, matchedRouteKey } from 'vue-router';
 import { REBOOT_SETTLE_MS } from '@/common/channelRelease';
 import { useFirmware } from '@/common/firmware';
 import { messages } from '@/i18n/messages';
+import { passwordSet } from '@/common/session';
 import manifest from '@/common/__fixtures__/release-versions.sample.yaml?raw';
 import { api } from '@/utils/api';
 import type { Info, Settings } from '@/common/types';
@@ -245,6 +248,7 @@ beforeEach(() => {
   // Module state of useFirmware: a test that leaves an upload "in flight" would disable the card
   // for every test after it.
   useFirmware().isUpdating.value = false;
+  passwordSet.value = true;
 });
 
 afterEach(() => {
@@ -636,6 +640,7 @@ describe('System.vue — allowed names', () => {
     expect(password.value).toBe('');
     expect(password.required).toBe(false);
     expect(wrapper.find('#current-password').exists()).toBe(false);
+    expect(wrapper.find('.sidebar-logout').exists()).toBe(true);
 
     await wrapper.find('#new-password').setValue('operator12');
     expect(wrapper.find('#current-password').exists()).toBe(true);
@@ -666,6 +671,25 @@ describe('System.vue — allowed names', () => {
     await flushPromises();
 
     expect(updateSettingsMock).toHaveBeenCalledWith({ login: 'admin', web_port: 8080 });
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-020: without a password the first one needs no current password', async () => {
+    stubManifest(manifest);
+    passwordSet.value = false;
+    const wrapper = await mountSystem();
+
+    expect(wrapper.find('.sidebar-logout').exists()).toBe(false);
+
+    await wrapper.find('#new-password').setValue('operator12');
+    expect(wrapper.find('#current-password').exists()).toBe(false);
+
+    await wrapper.find('#new-password').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+
+    expect(updateSettingsMock).toHaveBeenCalledWith({ login: 'admin', web_port: 80, pass: 'operator12' });
+    expect(passwordSet.value).toBe(true);
 
     wrapper.unmount();
   });

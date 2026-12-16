@@ -519,7 +519,7 @@ void test_validate_password(void)
     // Invalid passwords
     TEST_ASSERT_FALSE_MESSAGE(validate_password(NULL), "NULL password should be invalid");
     TEST_ASSERT_FALSE_MESSAGE(validate_password(""), "Empty password should be invalid");
-    TEST_ASSERT_FALSE_MESSAGE(validate_password("admin"), "The factory password is too short to be set again");
+    TEST_ASSERT_FALSE_MESSAGE(validate_password("admin"), "admin, the old factory password, cannot be set again");
     TEST_ASSERT_FALSE_MESSAGE(validate_password("1234567"), "7-character password should be invalid");
     TEST_ASSERT_FALSE_MESSAGE(validate_password("12345678901234567890123456789012"), "32-character password should be invalid");
 
@@ -585,9 +585,10 @@ void test_validate_wifi_password(void)
 // validation is all-or-nothing that kills the whole import. sta_ssid was exactly that
 // case: an empty DEFAULT_STA_SSID bound to the AP-strict validate_ssid.
 //
-// The one deliberate exception is the web interface password: its factory value "admin" must not
-// be settable again, so its validator refuses it. Re-importing the device's own export still works
-// because POST /settings does not validate a password equal to the stored one (settings_manager).
+// The one deliberate exception is the web interface password: its factory value, empty, means no
+// password, and a set password must not be removable over the API, so its validator refuses it.
+// Re-importing the device's own export still works: the export carries no password, and POST
+// /settings does not validate a password equal to the stored one (settings_manager).
 //
 // This lives in the setting_validators suite rather than next to the table because the
 // setting_items suite links mock validators that accept almost anything, so the same
@@ -626,7 +627,7 @@ void test_setting_defaults_pass_their_validators(void)
 
         if (strncmp(key, KEY_PASS, SETTING_ITEM_MAX_STR_LEN) == 0) {
             TEST_ASSERT_EQUAL_INT_MESSAGE(ESP_ERR_INVALID_ARG, setting_items_validate(key, table_default),
-                                          "The factory web interface password must not be settable again");
+                                          "No password must not be settable: a set one cannot be removed");
             continue;
         }
         snprintf(log_message, sizeof(log_message),
