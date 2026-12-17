@@ -1,5 +1,5 @@
-import { ref, watch } from 'vue';
-import { forgetPasswordOfferDismissal } from '@/common/passwordOffer';
+import { computed, ref, watch } from 'vue';
+import { forgetPasswordOfferDismissal, passwordOfferDismissed } from '@/common/passwordOffer';
 import type { Session } from '@/common/types';
 import { api } from '@/utils/api';
 
@@ -8,6 +8,26 @@ export const hasSession = ref(false);
 // False while the device has no password: everything is open without a login, and the login page
 // offers to set one instead of asking for it.
 export const passwordSet = ref(true);
+
+// The device has no password, and the user has neither set one nor declined to on this browser:
+// the login page offers to set one, and every other page leads there.
+export const passwordOfferPending = computed(() =>
+  hasSession.value && (!passwordSet.value) && (!passwordOfferDismissed.value));
+
+// The device let this browser in (a login, or a /session answer), saying whether it has a password.
+export const markSignedIn = (passwordIsSet: boolean) => {
+  passwordSet.value = passwordIsSet;
+  if (passwordIsSet) {
+    forgetPasswordOfferDismissal();
+  }
+  hasSession.value = true;
+};
+
+// The device took a first or a new password. Had it none, it has answered with a session for this
+// browser.
+export const markPasswordSet = () => {
+  passwordSet.value = true;
+};
 
 // Cached in-flight/result of the /session probe. Reused so the cold-load guard
 // chain (`/` -> redirect -> `/login`) does ONE request instead of two.
@@ -31,11 +51,7 @@ export const useSession = async (): Promise<boolean> => {
   if (!probe) {
     probe = api<Session>('session')
       .then((session) => {
-        passwordSet.value = session?.password_set !== false;
-        if (passwordSet.value) {
-          forgetPasswordOfferDismissal();
-        }
-        hasSession.value = true;
+        markSignedIn(session?.password_set !== false);
         return true;
       })
       .catch(() => false);

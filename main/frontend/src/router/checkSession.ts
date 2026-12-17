@@ -1,6 +1,5 @@
 import type { NavigationGuardReturn, RouteLocation } from 'vue-router';
-import { passwordOfferDismissed } from '@/common/passwordOffer';
-import { passwordSet, useSession } from '@/common/session';
+import { passwordOfferPending, useSession } from '@/common/session';
 
 // Brings the user back to the page they asked for once they are through the login page.
 const redirectQuery = (to: RouteLocation) =>
@@ -10,7 +9,7 @@ export const checkSession = async (to: RouteLocation): Promise<NavigationGuardRe
   const session = await useSession();
 
   // The login page offers to set a password, until the user sets one or declines.
-  if (session && !passwordSet.value && !passwordOfferDismissed.value) {
+  if (session && passwordOfferPending.value) {
     if (to.path === '/login') {
       return;
     }

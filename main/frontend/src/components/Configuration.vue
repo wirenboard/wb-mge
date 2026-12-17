@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAlerts } from '@/common/alert';
-import { passwordSet } from '@/common/session';
+import { markPasswordSet, passwordSet } from '@/common/session';
 import { SettingsRefreshError, useSettings } from '@/common/settings';
 import type { Settings } from '@/common/types';
 import Button from '@/components/Button.vue';
@@ -53,7 +53,7 @@ const applyImport = async (prepared: SettingsImport) => {
   // Had the device no password, the one from the file is its first, and the device has answered
   // with a session for this browser.
   if (prepared.settings.pass !== undefined) {
-    passwordSet.value = true;
+    markPasswordSet();
   }
   cancelImport();
   if (prepared.passSkipped) {

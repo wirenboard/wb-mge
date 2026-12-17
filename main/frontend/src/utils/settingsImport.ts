@@ -1,8 +1,5 @@
+import { isAcceptableNewPassword } from '@/common/credentials';
 import type { Settings } from '@/common/types';
-
-// The web interface password as the firmware's validate_password() accepts it; it must also differ
-// from the login.
-const WEB_PASS_PATTERN = /^[ -~]{8,31}$/;
 
 export interface SettingsImport {
   // What goes to POST /settings; current_pass is added to it once the user has typed it.
@@ -30,7 +27,7 @@ export const prepareSettingsImport = (file: Settings, currentLogin: string, pass
 
   const login = settings.login ?? currentLogin;
   let passSkipped = false;
-  if ((settings.pass !== undefined) && (!WEB_PASS_PATTERN.test(settings.pass) || (settings.pass === login))) {
+  if ((settings.pass !== undefined) && (!isAcceptableNewPassword(settings.pass, login))) {
     delete settings.pass;
     passSkipped = true;
   }

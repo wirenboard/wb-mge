@@ -6,7 +6,8 @@ import { useAlerts } from '@/common/alert';
 import { useChannelRelease } from '@/common/channelRelease';
 import { DeviceUpdateError, useFirmware } from '@/common/firmware';
 import { useInfo } from '@/common/info';
-import { passwordSet } from '@/common/session';
+import { LOGIN_MAX_LENGTH, LOGIN_PATTERN, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PASSWORD_PATTERN } from '@/common/credentials';
+import { markPasswordSet, passwordSet } from '@/common/session';
 import { SettingsRefreshError, useSettings } from '@/common/settings';
 import { useUptime } from '@/common/uptime';
 import Switch from '@/components/Switch.vue';
@@ -288,7 +289,7 @@ const updateInterface = async () => {
     }
     // Had the device no password, it has answered this first one with a session for this browser.
     if (saved && json.pass) {
-      passwordSet.value = true;
+      markPasswordSet();
     }
   }
   changeLang(language.value);
@@ -439,8 +440,8 @@ const updateInterface = async () => {
                   id="username"
                   v-model="settings!.login"
                   type="text"
-                  pattern="^[a-zA-Z0-9_\-]+$"
-                  maxlength="31"
+                  :pattern="LOGIN_PATTERN"
+                  :maxlength="LOGIN_MAX_LENGTH"
                   name="username"
                   :autocomplete="isChanged(['login']) ? 'username' : 'off'"
                   required
@@ -455,9 +456,9 @@ const updateInterface = async () => {
                   :placeholder="t('pass_unchanged_placeholder')"
                   :autocomplete="newPasswordEntered ? 'new-password' : 'off'"
                   name="new-password"
-                  pattern="^[\x20-\x7E]+$"
-                  minlength="8"
-                  maxlength="31"
+                  :pattern="PASSWORD_PATTERN"
+                  :minlength="PASSWORD_MIN_LENGTH"
+                  :maxlength="PASSWORD_MAX_LENGTH"
                   @input="(ev: Event) => onCustomValidation(ev, t('wrong_password_pattern'))"
                 />
               </div>
@@ -468,7 +469,7 @@ const updateInterface = async () => {
                   v-model="currentPassword"
                   name="current-password"
                   autocomplete="current-password"
-                  maxlength="31"
+                  :maxlength="PASSWORD_MAX_LENGTH"
                   required
                 />
                 <div class="hint">{{ t('current_password_hint') }}</div>

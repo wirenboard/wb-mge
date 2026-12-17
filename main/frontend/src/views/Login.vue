@@ -10,16 +10,18 @@ import type { Auth, UpdateSettingsResponse } from '@/common/types';
 import AlertsWrapper from '@/components/AlertsWrapper.vue';
 import { ApiError, api } from '@/utils/api';
 import { useHostname } from '@/common/hostname';
-import { dismissPasswordOffer, forgetPasswordOfferDismissal, passwordOfferDismissed } from '@/common/passwordOffer';
-import { hasSession, passwordSet } from '@/common/session';
+import {
+  LOGIN_MAX_LENGTH,
+  LOGIN_PATTERN,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_PATTERN,
+  isAcceptableNewPassword,
+  isValidLogin,
+} from '@/common/credentials';
+import { dismissPasswordOffer } from '@/common/passwordOffer';
+import { markPasswordSet, markSignedIn, passwordOfferPending } from '@/common/session';
 import { settingsErrorMessage } from '@/common/settings';
-
-// What the firmware's validate_login() and validate_password() accept.
-const LOGIN_MAX_LENGTH = 31;
-const LOGIN_PATTERN = '[A-Za-z0-9_\\-]+';
-const PASSWORD_MIN_LENGTH = 8;
-const PASSWORD_MAX_LENGTH = 31;
-const PASSWORD_PATTERN = '[\\x20-\\x7E]+';
 
 const { t, locale } = useI18n();
 const router = useRouter();
@@ -30,11 +32,7 @@ const newCredentials = reactive({ login: '', pass: '', repeat: '' });
 const isLoading = ref(false);
 const { hostname } = useHostname();
 
-// The device has no password, and the user has neither set one nor declined to on this browser.
-const offerPassword = computed(() => hasSession.value && !passwordSet.value && !passwordOfferDismissed.value);
-
-const loginInvalid = computed(() =>
-  !!newCredentials.login && !new RegExp(`^${LOGIN_PATTERN}$`).test(newCredentials.login));
+const loginInvalid = computed(() => !!newCredentials.login && !isValidLogin(newCredentials.login));
 const newPasswordEqualsLogin = computed(() => !!newCredentials.login && newCredentials.pass === newCredentials.login);
 const repeatDiffers = computed(() => !!newCredentials.repeat && newCredentials.repeat !== newCredentials.pass);
 const newCredentialsProblem = computed(() => {
@@ -47,13 +45,9 @@ const newCredentialsProblem = computed(() => {
   return repeatDiffers.value ? t('passwords_differ') : '';
 });
 const canSaveCredentials = computed(() =>
-  !!newCredentials.login
-  && !loginInvalid.value
-  && new RegExp(`^${PASSWORD_PATTERN}$`).test(newCredentials.pass)
-  && newCredentials.pass.length >= PASSWORD_MIN_LENGTH
-  && newCredentials.pass.length <= PASSWORD_MAX_LENGTH
+  isValidLogin(newCredentials.login)
+  && isAcceptableNewPassword(newCredentials.pass, newCredentials.login)
   && newCredentials.repeat === newCredentials.pass
-  && !newPasswordEqualsLogin.value
 );
 
 const onLangChange = (e: Event) => {
@@ -67,13 +61,8 @@ const login = async () => {
   try {
     const response = await api<Auth>('auth', { method: 'POST', json: data });
     if (response.auth) {
-      passwordSet.value = response.password_set !== false;
-      if (passwordSet.value) {
-        forgetPasswordOfferDismissal();
-      }
-      // Mark the session authed before navigating so the post-login guard passes
-      // without issuing another /session probe.
-      hasSession.value = true;
+      // Before navigating, so that the post-login guard passes without another /session probe.
+      markSignedIn(response.password_set !== false);
       await goToRequestedPage();
     } else if (response.retry_after) {
       showAlert(t('too_many_attempts', { s: response.retry_after }));
@@ -93,7 +82,7 @@ const saveCredentials = async () => {
       method: 'POST',
       json: { login: newCredentials.login, pass: newCredentials.pass },
     });
-    passwordSet.value = true;
+    markPasswordSet();
     await goToRequestedPage();
   } catch (err) {
     showAlert(t(err instanceof ApiError ? settingsErrorMessage(err.deviceError) : 'connection_error'));
@@ -120,7 +109,7 @@ const declinePasswordOffer = async () => {
           <a class="chip-id" :href="`http://${hostname}.local`" target="_blank" rel="noopener noreferrer">{{ hostname }}</a>
         </div>
 
-        <div v-if="offerPassword" class="login-hero">
+        <div v-if="passwordOfferPending" class="login-hero">
           <h1>{{ t('offer_heading') }}</h1>
           <p>{{ t('offer_description') }}</p>
         </div>
@@ -129,7 +118,7 @@ const declinePasswordOffer = async () => {
           <p>{{ t('description') }}</p>
         </div>
 
-        <form v-if="offerPassword" @submit.prevent="saveCredentials">
+        <form v-if="passwordOfferPending" @submit.prevent="saveCredentials">
           <div class="login-field">
             <label for="new-username">{{ t('login') }}</label>
             <input
@@ -178,14 +167,6 @@ const declinePasswordOffer = async () => {
               {{ t('not_now') }}
             </button>
           </div>
-          <div class="login-links">
-            <a :href="documentation" target="_blank">{{ t('documentation') }}</a>
-            <label class="login-lang-wrapper">
-              <select v-model="locale" class="login-lang" @change="onLangChange">
-                <option v-for="(lang, code) in languages" :key="code" :value="code">{{ lang }}</option>
-              </select>
-            </label>
-          </div>
         </form>
 
         <form v-else @submit.prevent="login">
@@ -200,15 +181,15 @@ const declinePasswordOffer = async () => {
           <div class="login-actions">
             <button type="submit" :disabled="isLoading || !data.login || !data.pass">{{ t('sign_in') }}</button>
           </div>
-          <div class="login-links">
-            <a :href="documentation" target="_blank">{{ t('documentation') }}</a>
-            <label class="login-lang-wrapper">
-              <select v-model="locale" class="login-lang" @change="onLangChange">
-                <option v-for="(lang, code) in languages" :key="code" :value="code">{{ lang }}</option>
-              </select>
-            </label>
-          </div>
         </form>
+        <div class="login-links">
+          <a :href="documentation" target="_blank">{{ t('documentation') }}</a>
+          <label class="login-lang-wrapper">
+            <select v-model="locale" class="login-lang" @change="onLangChange">
+              <option v-for="(lang, code) in languages" :key="code" :value="code">{{ lang }}</option>
+            </select>
+          </label>
+        </div>
       </div>
 
       <div class="login-colophon"><a href="https://wirenboard.com" target="_blank" rel="noopener noreferrer">wirenboard.com</a></div>

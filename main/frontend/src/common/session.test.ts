@@ -4,7 +4,8 @@
  * Covers the request-dedup behaviour that collapses the cold-load guard chain
  * (`/` -> redirect -> `/login`) into a SINGLE /session probe, plus the cached-
  * probe invalidation driven by the watch(hasSession) reset, and whether the device
- * has a password, as the /session answer says (P3-005 to P3-009).
+ * has a password, as the /session answer says (P3-005 to P3-009), and the offer to set one
+ * (P3-010 to P3-011).
  *
  * session.ts keeps module-scoped state (the cached `probe`), so each test resets
  * the module registry with vi.resetModules() and re-imports a fresh copy, the same
@@ -162,4 +163,33 @@ describe('useSession', () => {
     expect(storage.getItem(PASSWORD_OFFER_STORAGE_KEY)).toBe('true');
   });
 
+  it('P3-010: the offer is pending for a session on a device without a password, until declined or set', async () => {
+    vi.doMock('@/utils/api', () => ({ api: vi.fn() }));
+    const { markPasswordSet, markSignedIn, passwordOfferPending } = await import('@/common/session');
+    const { dismissPasswordOffer, forgetPasswordOfferDismissal } = await import('@/common/passwordOffer');
+
+    expect(passwordOfferPending.value).toBe(false);
+    markSignedIn(false);
+    expect(passwordOfferPending.value).toBe(true);
+
+    dismissPasswordOffer();
+    expect(passwordOfferPending.value).toBe(false);
+    forgetPasswordOfferDismissal();
+    expect(passwordOfferPending.value).toBe(true);
+
+    markPasswordSet();
+    expect(passwordOfferPending.value).toBe(false);
+  });
+
+  it('P3-011: signing in to a device with a password forgets "Not now"', async () => {
+    storage.setItem(PASSWORD_OFFER_STORAGE_KEY, 'true');
+    vi.doMock('@/utils/api', () => ({ api: vi.fn() }));
+    const { hasSession, markSignedIn, passwordSet } = await import('@/common/session');
+
+    markSignedIn(true);
+
+    expect(hasSession.value).toBe(true);
+    expect(passwordSet.value).toBe(true);
+    expect(storage.getItem(PASSWORD_OFFER_STORAGE_KEY)).toBeNull();
+  });
 });
