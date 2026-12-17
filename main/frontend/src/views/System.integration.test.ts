@@ -42,6 +42,9 @@
  * SYS-I-018 — saving only the port sends neither password and asks for none.
  * SYS-I-020 - on a device without a password there is no current password to ask for and no logout
  *              link; saving the first password sends it alone and marks the password set.
+ * SYS-I-021 - a refused credentials change keeps the typed current password for another try.
+ * SYS-I-022 - a first password the device took but could not read back counts as set; a refused
+ *              one does not.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -689,6 +692,43 @@ describe('System.vue — allowed names', () => {
     await flushPromises();
 
     expect(updateSettingsMock).toHaveBeenCalledWith({ login: 'admin', web_port: 80, pass: 'operator12' });
+    expect(passwordSet.value).toBe(true);
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-021: a refused credentials change keeps the current password for another try', async () => {
+    stubManifest(manifest);
+    updateSettingsMock.mockRejectedValueOnce(new Error('Current password is wrong'));
+    const wrapper = await mountSystem();
+
+    await wrapper.find('#new-password').setValue('operator12');
+    await wrapper.find('#current-password').setValue('mistyped-pass');
+    await wrapper.find('#new-password').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+
+    expect((wrapper.find('#current-password').element as HTMLInputElement).value).toBe('mistyped-pass');
+    expect(passwordSet.value).toBe(true);
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-022: a first password counts as set when the device took it, even unread back', async () => {
+    stubManifest(manifest);
+    passwordSet.value = false;
+    updateSettingsMock
+      .mockRejectedValueOnce(new Error('Password must differ from the login'))
+      .mockRejectedValueOnce(new SettingsRefreshErrorMock('connection_error'));
+    const wrapper = await mountSystem();
+    const form = wrapper.find('#new-password').element.closest('form')!;
+
+    await wrapper.find('#new-password').setValue('operator12');
+    await form.dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(passwordSet.value).toBe(false);
+
+    await form.dispatchEvent(new Event('submit'));
+    await flushPromises();
     expect(passwordSet.value).toBe(true);
 
     wrapper.unmount();
