@@ -98,6 +98,14 @@ static inline esp_err_t httpd_resp_set_type(httpd_req_t *req, const char *type)
     return ESP_OK;
 }
 
+static inline esp_err_t httpd_resp_set_hdr(httpd_req_t *req, const char *field, const char *value)
+{
+    (void)req;
+    (void)field;
+    (void)value;
+    return ESP_OK;
+}
+
 /* Tracked in esp_http_server_mock.c: the readiness guard in sniffer_ws_handler()
  * reports its refusal through the status line and the body, so a test has to be able
  * to read both back. */

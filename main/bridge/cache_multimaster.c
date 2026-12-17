@@ -790,6 +790,7 @@ static esp_err_t cache_status_handler(httpd_req_t *req)
              memory_bytes);
 
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");   // live state, as every JSON answer
     httpd_resp_send(req, resp, (ssize_t)strlen(resp));
     return ESP_OK;
 }
@@ -946,6 +947,7 @@ static esp_err_t cache_json_handler(httpd_req_t *req)
     }
 
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");   // live values, as every JSON answer
 
     if (s_cache_mutex == NULL) {
         const char *empty = "{\"d\":[]}";

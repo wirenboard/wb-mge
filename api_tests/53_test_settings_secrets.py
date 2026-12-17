@@ -95,7 +95,9 @@ def test_get_settings_leaves_out_the_passwords(api):
 
 
 def test_json_answers_are_not_cached(api):
-    for resp in (api.get_settings(), api.get_session(), api.get_info()):
+    answers = (api.get_settings(), api.get_session(), api.get_info(),
+               api.get_cache_status(), api.get_cache_json(), api.get_sniffer_status())
+    for resp in answers:
         assert resp.status_code == 200, f"{resp.url}: {resp.status_code}"
         assert resp.headers.get("Cache-Control") == "no-store", \
             f"{resp.url} answers with Cache-Control {resp.headers.get('Cache-Control')!r}"

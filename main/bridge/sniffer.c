@@ -1182,6 +1182,7 @@ static esp_err_t sniffer_status_handler(httpd_req_t *req)
         port_index_to_name(0), (sniff_ctx[0].reasons & SNIFF_REASON_DISPLAY) ? "true" : "false",
         port_index_to_name(1), (sniff_ctx[1].reasons & SNIFF_REASON_DISPLAY) ? "true" : "false");
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");   // live state, as every JSON answer
     httpd_resp_send(req, resp, (ssize_t)strlen(resp));
     return ESP_OK;
 }
