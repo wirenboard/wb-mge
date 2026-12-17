@@ -280,7 +280,7 @@ static void pool_give_back_place(tcp_server_pool_t *pool)
 // consumer holding a captured (fd, generation) pair can tell "the same connection" from
 // "the same fd number", and only a CLOSE can make an fd number mean a different connection:
 // lwIP hands a number out again only once the socket holding it has been closed, and every
-// client-socket close in this module goes through retire_client_conn(), which bumps. A bump
+// close of a registered client socket goes through retire_client_conn(), which bumps. A bump
 // here would therefore invalidate nothing that the retire does not already invalidate — it
 // would only add false negatives, and on the multi-client gateway (several masters sharing
 // one descriptor) those are paid for in real traffic: any stranger merely
@@ -296,11 +296,12 @@ static void register_client_conn(tcp_desc_t *desc, int client_sock)
 // Retire one client connection: stop routing to it, invalidate any (fd, generation) pair
 // captured for it, and close the socket — all with conn_lock held.
 //
-// This is the SOLE source of generation bumps, and the sole place a client socket is closed.
-// Those two facts are one invariant: an fd number can only start meaning a different
-// connection after a close, so a bump on every close is exactly what a captured pair needs
+// This is the SOLE source of generation bumps, and the sole place a registered client socket
+// is closed. Those two facts are one invariant: an fd number can only start meaning a different
+// connection after a close, so a bump on every such close is exactly what a captured pair needs
 // to be safe. Any future close() of a client socket added outside this function silently
-// breaks that — route it through here instead.
+// breaks that - route it through here instead. The one exception is a client the acceptor
+// turns away before registering it: see reject_client_conn().
 //
 // close() MUST stay inside the locked region. That is the whole invariant: lwIP hands the
 // freed fd number straight to the next socket (another bridge port, a tcp_client reconnect,
@@ -325,6 +326,21 @@ static void retire_client_conn(tcp_desc_t *desc, int client_sock)
     // fence, and the mutex already provides the ordering) — see the field comment in
     // tcp_desc.h.
     __atomic_add_fetch(&desc->conn_generation, 1, __ATOMIC_RELAXED);
+    shutdown(client_sock, SHUT_RDWR);
+    close(client_sock);
+    tcp_desc_conn_lock_release(desc);
+}
+
+
+// Close a client the acceptor turns away before registering it: a limit is reached, or there is
+// no memory for its task. Under conn_lock, like every close of a client socket, but WITHOUT a
+// generation bump. No pair can have been captured for this connection: captures are taken from a
+// registered socket. And the socket that held the same fd number before was retired, with a bump,
+// before lwIP could hand the number out again. A bump here would drop the in-flight reply of
+// every master already admitted on the port, each time a client over the limit tries to connect.
+static void reject_client_conn(tcp_desc_t *desc, int client_sock)
+{
+    tcp_desc_conn_lock_acquire(desc, portMAX_DELAY);
     shutdown(client_sock, SHUT_RDWR);
     close(client_sock);
     tcp_desc_conn_lock_release(desc);
@@ -635,11 +651,7 @@ static void tcp_server_task(void *pvParameters)
         // are bounded by their pool, below.
         if (desc->max_connections != 0 && desc->active_connections >= desc->max_connections) {
             ESP_LOGI(TAG, "Port %d: connection limit reached, rejecting new client", desc->port);
-            // Retire rather than plain close: this fd was never registered, so nothing can
-            // be sending on it, but routing every client-socket close through one function
-            // keeps "a client fd is only ever closed under conn_lock" an invariant that can
-            // be checked by reading this file rather than by reasoning about each site.
-            retire_client_conn(desc, client_sock);
+            reject_client_conn(desc, client_sock);
             continue;
         }
 
@@ -649,7 +661,7 @@ static void tcp_server_task(void *pvParameters)
         tcp_server_pool_t *pool = desc->pool;
         if (!pool_take_place(pool)) {
             ESP_LOGI(TAG, "Port %d: shared client limit reached, rejecting new client", desc->port);
-            retire_client_conn(desc, client_sock);
+            reject_client_conn(desc, client_sock);
             continue;
         }
 
@@ -657,7 +669,7 @@ static void tcp_server_task(void *pvParameters)
         receiver_task_args_t *args = malloc(sizeof(receiver_task_args_t));
         if (!args) {
             ESP_LOGE(TAG, "Port %d: failed to allocate receiver_task args, closing connection", desc->port);
-            retire_client_conn(desc, client_sock);
+            reject_client_conn(desc, client_sock);
             pool_give_back_place(pool);
             continue;
         }
