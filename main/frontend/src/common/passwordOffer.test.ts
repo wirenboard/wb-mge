@@ -49,7 +49,7 @@ describe('passwordOffer', () => {
 
   it('OFFER-003: forgetting the answer offers it again', async () => {
     const storage = makeMemoryStorage();
-    storage.setItem(STORAGE_KEY, 'true');
+    storage.setItem(PASSWORD_OFFER_STORAGE_KEY, 'true');
     vi.stubGlobal('localStorage', storage);
 
     const { passwordOfferDismissed, forgetPasswordOfferDismissal } = await import('@/common/passwordOffer');
