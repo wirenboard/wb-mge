@@ -450,7 +450,7 @@ esp_err_t auth_login_handler(httpd_req_t *req)
             return json_utils_send_error(req, "Failed to create response");
         }
         cJSON_AddBoolToObject(locked_json, "auth", false);
-        cJSON_AddStringToObject(locked_json, "error", "Too many failed login attempts");
+        cJSON_AddStringToObject(locked_json, "error", AUTH_ERROR_TOO_MANY_ATTEMPTS);
         cJSON_AddNumberToObject(locked_json, "retry_after", wait_seconds);
         json_utils_send_response(req, NULL, locked_json);
         return ESP_OK;

@@ -36,6 +36,10 @@ esp_err_t auth_logout_handler(httpd_req_t *req);
 // HTTP handler for session check endpoint
 esp_err_t auth_session_check_handler(httpd_req_t *req);
 
+// The error of a login refused while the client waits after too many failures; POST /settings
+// refuses a credentials change with the same one.
+#define AUTH_ERROR_TOO_MANY_ATTEMPTS    "Too many failed login attempts"
+
 // Authentication middleware check. Returns true if the request is authenticated, and for every
 // request while no password is set; otherwise answers it with 401 and returns false. The web server
 // runs it before every handler registered with http_server_register_uri_handler(). A session ends a day after its login (or after the software

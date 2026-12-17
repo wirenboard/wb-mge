@@ -619,7 +619,7 @@ esp_err_t setting_items_read(const char *key, char *value)
 
 esp_err_t setting_items_read_stored(const char *key, char *value)
 {
-    if (!key || !value || !storage_iface) {
+    if ((key == NULL) || (value == NULL) || (storage_iface == NULL)) {
         return ESP_ERR_INVALID_ARG;
     }
 

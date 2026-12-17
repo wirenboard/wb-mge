@@ -5,7 +5,6 @@
 
 #define HOST_CHECK_LOCALHOST            "localhost"
 #define HOST_CHECK_MDNS_SUFFIX          ".local"
-#define HOST_CHECK_NAME_SEPARATORS      ", "
 #define HOST_CHECK_IPV4_OCTETS          4
 #define HOST_CHECK_IPV4_OCTET_MAX       255
 #define HOST_CHECK_IPV4_OCTET_DIGITS    3
@@ -88,7 +87,7 @@ bool host_check_origin_is_allowed(const char *origin, const char *host)
 
     host_check_name_t origin_name;
     host_check_name_t host_name;
-    if (!host_check_split(authority, &origin_name) || !host_check_split(host, &host_name)) {
+    if ((!host_check_split(authority, &origin_name)) || (!host_check_split(host, &host_name))) {
         return false;
     }
     if (origin_name.is_bracketed != host_name.is_bracketed) {
@@ -288,7 +287,7 @@ static bool host_check_is_in_list(const host_check_name_t *name, const char *all
 static char host_check_to_lower(char c)
 {
     if ((c >= 'A') && (c <= 'Z')) {
-        return (char)(c - 'A' + 'a');
+        return (char)((c - 'A') + 'a');
     }
     return c;
 }

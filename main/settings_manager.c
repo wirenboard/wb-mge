@@ -118,7 +118,6 @@ static const write_only_setting_t write_only_settings[] = {
 };
 
 #define ERROR_CURRENT_PASS_WRONG    "Current password is wrong"
-#define ERROR_TOO_MANY_ATTEMPTS     "Too many failed login attempts"
 
 static esp_err_t add_rs485_settings_to_json(cJSON *parent);
 static bool validate_setting_from_json(cJSON *item, const char *setting_key);
@@ -354,7 +353,7 @@ static bool validate_group_settings(cJSON *group_json, const setting_mapping_t *
 // came with. Resending the stored password changes nothing, so it is neither validated nor written.
 static bool is_unchanged_password(const setting_mapping_t *mapping, cJSON *item)
 {
-    if ((strcmp(mapping->setting_key, KEY_PASS) != 0) || !cJSON_IsString(item)) {
+    if ((strcmp(mapping->setting_key, KEY_PASS) != 0) || (!cJSON_IsString(item))) {
         return false;
     }
     return nvs_str_equals(KEY_PASS, item->valuestring);
@@ -1139,7 +1138,7 @@ static esp_err_t settings_send_credentials_refusal(httpd_req_t *req, cJSON *requ
     }
     cJSON_AddBoolToObject(refusal, "success", false);
     if (check == AUTH_CURRENT_PASS_WAIT) {
-        cJSON_AddStringToObject(refusal, "error", ERROR_TOO_MANY_ATTEMPTS);
+        cJSON_AddStringToObject(refusal, "error", AUTH_ERROR_TOO_MANY_ATTEMPTS);
         cJSON_AddNumberToObject(refusal, "retry_after", wait_seconds);
     } else {
         cJSON_AddStringToObject(refusal, "error", ERROR_CURRENT_PASS_WRONG);
@@ -1206,7 +1205,7 @@ esp_err_t settings_post_handler(httpd_req_t *req)
     char cookie_header[AUTH_COOKIE_HEADER_MAX_LEN] = {0};
     if (changes_credentials && settings_credentials_written(request_json, credential_changes)) {
         auth_drop_other_sessions(req);
-        if (!had_password && auth_password_is_set()) {
+        if ((!had_password) && auth_password_is_set()) {
             (void)auth_open_session(req, cookie_header);    // logs a failure itself
         }
     }

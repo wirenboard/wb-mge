@@ -1,5 +1,6 @@
 #include "setting_validators.h"
 #include "setting_items.h"
+#include "host_check.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -15,7 +16,6 @@
 #define BAUDRATE_MAX                        115200
 #define MAX_ALLOWED_HOSTS_LEN               (SETTING_ITEM_MAX_STR_LEN - 1)
 #define MAX_DNS_LABEL_LEN                   63
-#define ALLOWED_HOSTS_SEPARATORS            ", "
 
 static bool validate_dns_label_char(char c);
 static bool validate_allowed_host_name(const char *name, size_t len);
@@ -72,14 +72,14 @@ bool validate_allowed_hosts(const char *value)
         return false;
     }
 
-    const char *item = value + strspn(value, ALLOWED_HOSTS_SEPARATORS);
+    const char *item = value + strspn(value, HOST_CHECK_NAME_SEPARATORS);
     while (*item != '\0') {
-        size_t item_len = strcspn(item, ALLOWED_HOSTS_SEPARATORS);
+        size_t item_len = strcspn(item, HOST_CHECK_NAME_SEPARATORS);
         if (!validate_allowed_host_name(item, item_len)) {
             return false;
         }
         item += item_len;
-        item += strspn(item, ALLOWED_HOSTS_SEPARATORS);
+        item += strspn(item, HOST_CHECK_NAME_SEPARATORS);
     }
     return true;
 }

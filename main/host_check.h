@@ -14,6 +14,10 @@
 // Longest refused name repeated back in the reply that tells the user what to do.
 #define HOST_CHECK_MAX_ECHO_LEN         64
 
+// What separates the names of the allowed_hosts setting: the check and the setting's validator
+// must split it the same way.
+#define HOST_CHECK_NAME_SEPARATORS      ", "
+
 // True when a request with this Host header value may be served: no value (NULL or empty), an
 // IPv4 address, an IPv6 address in brackets, the device hostname, <hostname>.local, localhost, or
 // one of allowed_names (separated by commas and/or spaces). The port, one trailing dot and the
