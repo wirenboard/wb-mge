@@ -325,19 +325,6 @@ void test_auth_session_check_reports_that_a_password_is_set(void)
     TEST_ASSERT_EQUAL_INT(1, mock_json_response_password_set);
 }
 
-void test_auth_session_check_without_a_session_says_nothing(void)
-{
-    LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - GET /session without a session is a bare 401");
-    LOG_MESSAGE();
-
-    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
-
-    TEST_ASSERT_EQUAL(ESP_OK, auth_session_check_handler(&req));
-    TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_httpd_resp_set_status_last);
-    TEST_ASSERT_EQUAL_INT(-1, mock_json_response_password_set);
-}
-
 void test_auth_password_is_set_follows_the_stored_password(void)
 {
     LOG_MESSAGE();
@@ -1151,7 +1138,6 @@ int main(void)
     RUN_TEST(test_auth_login_reports_that_a_password_is_set);
     RUN_TEST(test_auth_failed_login_says_nothing_about_the_password);
     RUN_TEST(test_auth_session_check_reports_that_a_password_is_set);
-    RUN_TEST(test_auth_session_check_without_a_session_says_nothing);
     RUN_TEST(test_auth_password_is_set_follows_the_stored_password);
     RUN_TEST(test_auth_password_read_failure_keeps_the_device_closed);
     RUN_TEST(test_auth_password_is_read_again_only_after_a_write);

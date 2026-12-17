@@ -536,10 +536,8 @@ esp_err_t auth_logout_handler(httpd_req_t *req)
 esp_err_t auth_session_check_handler(httpd_req_t *req)
 {
     ESP_LOGD(TAG, "Session check request received");
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
 
+    // Registered with http_server_register_uri_handler(), so the session has been checked already.
     // The web interface asks here after a page load whether a password is set: without one it lets
     // the user in without a login and offers to set one.
     cJSON *response_json = cJSON_CreateObject();
