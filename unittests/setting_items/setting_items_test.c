@@ -541,6 +541,37 @@ void test_setting_items_read_success(void)
     TEST_ASSERT_EQUAL_STRING_MESSAGE(test_value, read_buffer, "Should read back the exact saved value");
 }
 
+// The strict read tells a failed read from a setting never written: the latter reads as its default,
+// the former is an error with no value, where setting_items_read() gives the default.
+void test_setting_items_read_stored_does_not_take_a_failed_read_for_the_default(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test setting_items_read_stored: a failed read is an error");
+    LOG_MESSAGE();
+
+    char value[TEST_BUFFER_SIZE];
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_init_with_storage(&test_storage));
+    rams_init();                                    // nothing written
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read_stored(KEY_WEB_PORT, value));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("80", value, "a setting never written reads as its default");
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_save(KEY_PASS, "operator12"));
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read_stored(KEY_PASS, value));
+    TEST_ASSERT_EQUAL_STRING("operator12", value);
+
+    mock_storage_read_error_code = ESP_ERR_NO_MEM;
+    TEST_ASSERT_EQUAL_INT(ESP_ERR_NO_MEM, setting_items_read_stored(KEY_PASS, value));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("", value, "no value comes with the error");
+    TEST_ASSERT_EQUAL_INT(ESP_OK, setting_items_read(KEY_PASS, value));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("", value, "the lenient read gives the default, which is no password");
+    mock_storage_read_error_code = ESP_OK;
+
+    TEST_ASSERT_EQUAL_INT(ESP_ERR_NOT_FOUND, setting_items_read_stored("nonexistent_key", value));
+    TEST_ASSERT_EQUAL_INT(ESP_ERR_INVALID_ARG, setting_items_read_stored(NULL, value));
+    TEST_ASSERT_EQUAL_INT(ESP_ERR_INVALID_ARG, setting_items_read_stored(KEY_PASS, NULL));
+}
+
 // Test all error conditions in the setting_items_read function
 void test_setting_items_read_error_conditions(void)
 {
@@ -1511,6 +1542,7 @@ int main(void)
     RUN_TEST(test_setting_items_save_error_conditions);
     RUN_TEST(test_setting_items_read_success);
     RUN_TEST(test_setting_items_read_error_conditions);
+    RUN_TEST(test_setting_items_read_stored_does_not_take_a_failed_read_for_the_default);
     RUN_TEST(test_setting_items_get_key_at);
     RUN_TEST(test_setting_items_read_int);
     RUN_TEST(test_setting_items_read_bool);

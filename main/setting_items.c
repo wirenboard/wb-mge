@@ -617,6 +617,33 @@ esp_err_t setting_items_read(const char *key, char *value)
     return ESP_OK;
 }
 
+esp_err_t setting_items_read_stored(const char *key, char *value)
+{
+    if (!key || !value || !storage_iface) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const setting_item_t *item = find_setting_item(key);
+    if (!item) {
+        ESP_LOGE(TAG, "Unknown setting key: %s", key);
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    esp_err_t result = storage_iface->read_str(key, value);
+    if (result == ESP_ERR_NVS_NOT_FOUND) {
+        // Never written: the setting holds its default value.
+        strncpy(value, get_setting_default_value(item), SETTING_ITEM_MAX_STR_LEN - 1);
+        value[SETTING_ITEM_MAX_STR_LEN - 1] = '\0';
+        return ESP_OK;
+    }
+    if (result != ESP_OK) {
+        value[0] = '\0';
+        ESP_LOGE(TAG, "Failed to read %s: %s", key, esp_err_to_name(result));
+        return result;
+    }
+    return ESP_OK;
+}
+
 size_t setting_items_get_count(void)
 {
     return ARRAY_SIZE(setting_items);

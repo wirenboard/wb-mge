@@ -154,6 +154,11 @@ esp_err_t setting_items_init_with_storage(const setting_storage_iface_t *storage
 esp_err_t setting_items_save(const char *key, const char *value);
 esp_err_t setting_items_read(const char *key, char *value);
 
+// As setting_items_read(), but a failed read of the storage comes back as its error, with value
+// empty, and not as the default value; a setting never written still reads as its default. For a
+// reader to whom the default is the wrong answer: the web password, whose default is none.
+esp_err_t setting_items_read_stored(const char *key, char *value);
+
 // Convenience wrapper functions for common types
 bool setting_items_read_bool(const char *key);
 int setting_items_read_int(const char *key);

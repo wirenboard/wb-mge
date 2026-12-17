@@ -350,7 +350,8 @@ void test_auth_password_is_set_follows_the_stored_password(void)
     TEST_ASSERT_FALSE(auth_password_is_set());
 }
 
-// An NVS read error must not open the device: it cannot tell whether a password is set.
+// An NVS read error must not open the device: it cannot tell whether a password is set. The default
+// setting_items_read() would give on that error is no password.
 void test_auth_password_read_failure_keeps_the_device_closed(void)
 {
     LOG_MESSAGE();
@@ -1026,6 +1027,26 @@ void test_auth_wrong_current_passwords_share_the_login_count(void)
     TEST_ASSERT_EQUAL_UINT32(0, wait);
 }
 
+// A failed read of the storage gives setting_items_read() the default, and the default password is
+// none: neither a login nor the current password may be checked against that.
+void test_auth_password_read_failure_lets_no_empty_password_in(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - an unreadable password is not taken for none");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    mock_setting_items_read_should_fail = true;
+
+    mock_json_utils_reset();
+    mock_json_utils_set_credentials("admin", "");
+    TEST_ASSERT_EQUAL(ESP_OK, auth_login_handler(&req));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_json_response_auth, "the empty password must be refused");
+
+    uint32_t wait = 0;
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_WRONG, check_current("", &wait));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1083,6 +1104,7 @@ int main(void)
     RUN_TEST(test_auth_current_password_must_match);
     RUN_TEST(test_auth_missing_current_password_is_not_counted_as_a_guess);
     RUN_TEST(test_auth_wrong_current_passwords_share_the_login_count);
+    RUN_TEST(test_auth_password_read_failure_lets_no_empty_password_in);
 
     return UNITY_END();
 }

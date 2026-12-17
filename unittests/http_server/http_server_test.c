@@ -32,6 +32,7 @@ typedef struct {
 void mock_setting_items_set_web_port(int port);
 void mock_setting_items_set_allowed_hosts(const char *value);
 int mock_setting_items_hostname_reads(void);
+void mock_setting_items_fail_next_reads(int count);
 void mock_setting_items_write_other(void);
 
 // Return the value recorded for a response header set during request handling,
@@ -52,6 +53,7 @@ void setUp(void)
     esp_http_server_init();
     mock_handlers_reset();
     mock_setting_items_set_allowed_hosts("");
+    mock_setting_items_fail_next_reads(0);
 }
 
 void tearDown(void)
@@ -884,6 +886,28 @@ void test_http_server_host_check_reads_the_names_again_only_after_they_change(vo
     TEST_ASSERT_EQUAL_INT(2, mock_setting_items_hostname_reads() - reads);
 }
 
+// A failed read of the names is not kept: answered by empty names until the next write, the device
+// would refuse its own name for good.
+void test_http_server_reads_the_names_again_after_a_failed_read(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - a failed read of the names is tried again");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_setting_items_set_allowed_hosts("mge.example.com");
+    mock_set_request_header("Host", "mge.example.com");
+
+    mock_setting_items_fail_next_reads(2);
+    mock_simulate_http_request(HTTP_GET, "/info");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_info_get_handler_called, "without the names the request is refused");
+    TEST_ASSERT_EQUAL_STRING("421 Misdirected Request", mock_last_status);
+
+    int reads = mock_setting_items_hostname_reads();
+    mock_simulate_http_request(HTTP_GET, "/info");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_setting_items_hostname_reads() - reads, "the names are read again");
+    TEST_ASSERT_EQUAL_INT(1, mock_info_get_handler_called);
+}
+
 void test_http_server_refuses_an_overlong_host(void)
 {
     LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - an overlong Host is refused and cut in the reply");
@@ -1154,6 +1178,7 @@ int main(void)
     RUN_TEST(test_http_server_replies_carry_the_browser_security_headers);
     RUN_TEST(test_http_server_refusals_carry_the_browser_security_headers);
     RUN_TEST(test_http_server_own_errors_carry_the_browser_security_headers);
+    RUN_TEST(test_http_server_reads_the_names_again_after_a_failed_read);
     RUN_TEST(test_http_server_refuses_an_overlong_host);
     RUN_TEST(test_http_server_passes_the_user_ctx_of_the_handler);
     RUN_TEST(test_http_server_closes_a_websocket_upgrade_with_a_foreign_host);

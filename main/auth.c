@@ -263,8 +263,9 @@ static bool authorization(char *login_req, char *pass_req, auth_session_id_t *id
     char login[SETTING_ITEM_MAX_STR_LEN] = {0};
     char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
 
+    // A password that cannot be read is not taken for the default, none: nobody gets in then.
     if ((setting_items_read(KEY_LOGIN, login) != ESP_OK) ||
-        (setting_items_read(KEY_PASS, pass) != ESP_OK))
+        (setting_items_read_stored(KEY_PASS, pass) != ESP_OK))
     {
         ESP_LOGE(TAG, "Failed to read login or pass from storage");
         return false;
@@ -315,9 +316,10 @@ bool auth_password_is_set(void)
         }
     }
 
+    // A failed read must not give the default, which is no password: it would open the device.
     char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
-    if (setting_items_read(KEY_PASS, pass) != ESP_OK) {
-        return true;                        // cannot tell: keep it closed
+    if (setting_items_read_stored(KEY_PASS, pass) != ESP_OK) {
+        return true;                        // cannot tell: keep it closed, and read again next time
     }
     bool is_set = (pass[0] != '\0');
 
@@ -552,7 +554,7 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
     (void)http_peer_get_addr(req, client);
 
     char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
-    bool have_pass = (setting_items_read(KEY_PASS, pass) == ESP_OK);
+    bool have_pass = (setting_items_read_stored(KEY_PASS, pass) == ESP_OK);
 
     auth_current_pass_result_t result = AUTH_CURRENT_PASS_WRONG;
     session_lock();

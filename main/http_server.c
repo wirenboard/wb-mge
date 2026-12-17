@@ -139,11 +139,14 @@ static const http_server_device_names_t *http_server_device_names(void)
     if ((!device_names.valid) || (device_names.hostname_generation != hostname_generation) ||
         (device_names.allowed_names_generation != allowed_names_generation))
     {
-        setting_items_read(KEY_HOSTNAME, device_names.hostname);
-        setting_items_read(KEY_ALLOWED_HOSTS, device_names.allowed_names);
+        // A failed read is not kept: it leaves the name empty for this request, and the next one
+        // reads the names again instead of answering by the defaults until the next write.
+        bool hostname_read = (setting_items_read_stored(KEY_HOSTNAME, device_names.hostname) == ESP_OK);
+        bool allowed_names_read =
+            (setting_items_read_stored(KEY_ALLOWED_HOSTS, device_names.allowed_names) == ESP_OK);
         device_names.hostname_generation = hostname_generation;
         device_names.allowed_names_generation = allowed_names_generation;
-        device_names.valid = true;
+        device_names.valid = (hostname_read && allowed_names_read);
     }
     return &device_names;
 }

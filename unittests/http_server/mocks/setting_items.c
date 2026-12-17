@@ -8,8 +8,9 @@ static char mock_allowed_hosts[SETTING_ITEM_MAX_STR_LEN] = "";
 static int mock_hostname_reads = 0;
 static uint32_t mock_allowed_hosts_generation = 0;
 static uint32_t mock_other_generation = 0;
+static int mock_read_failures = 0;
 
-esp_err_t setting_items_read(const char *key, char *value)
+esp_err_t setting_items_read_stored(const char *key, char *value)
 {
     const char *source = NULL;
     if (strcmp(key, KEY_HOSTNAME) == 0) {
@@ -20,9 +21,25 @@ esp_err_t setting_items_read(const char *key, char *value)
     } else {
         return ESP_FAIL;
     }
+    if (mock_read_failures > 0) {
+        mock_read_failures--;
+        value[0] = '\0';
+        return ESP_ERR_NO_MEM;
+    }
     strncpy(value, source, SETTING_ITEM_MAX_STR_LEN - 1);
     value[SETTING_ITEM_MAX_STR_LEN - 1] = '\0';
     return ESP_OK;
+}
+
+esp_err_t setting_items_read(const char *key, char *value)
+{
+    return setting_items_read_stored(key, value);
+}
+
+// The next reads of the storage fail, as NVS does when it cannot open a handle.
+void mock_setting_items_fail_next_reads(int count)
+{
+    mock_read_failures = count;
 }
 
 void mock_setting_items_set_allowed_hosts(const char *value)

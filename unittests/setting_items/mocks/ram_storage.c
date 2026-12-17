@@ -1,5 +1,6 @@
 #include "ram_storage.h"
 #include "esp_err.h"
+#include "nvs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -104,5 +105,5 @@ int rams_read_str(const char* key, char* value)
             return ESP_OK;
         }
     }
-    return ESP_ERR_NOT_FOUND;
+    return ESP_ERR_NVS_NOT_FOUND;                  // as nvs_get_str() answers for a key never written
 }
