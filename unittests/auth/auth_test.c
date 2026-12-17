@@ -832,6 +832,35 @@ void test_auth_new_login_replaces_the_oldest_session(void)
     TEST_ASSERT_TRUE(session_is_valid(&newest));
 }
 
+// A software restart keeps the ids but not their creation times: the order of the logins must
+// survive it, or the first login after the restart could push out the newest session, as the one
+// that started the restart.
+void test_auth_new_login_after_a_restart_still_replaces_the_oldest_session(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - after a restart the oldest session still goes first");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t sessions[11];
+    for (int i = 0; i < 11; i++) {
+        sessions[i] = login_and_get_session();
+        advance_time_ms(1000);
+    }
+
+    auth_simulate_restart_for_test();
+    mock_esp_system_set_reset_reason(ESP_RST_SW);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t after_restart = login_and_get_session();
+
+    TEST_ASSERT_FALSE_MESSAGE(session_is_valid(&sessions[1]), "the oldest session left must go");
+    TEST_ASSERT_TRUE_MESSAGE(session_is_valid(&sessions[10]), "the newest one before the restart must stay");
+    for (int i = 2; i < 10; i++) {
+        TEST_ASSERT_TRUE(session_is_valid(&sessions[i]));
+    }
+    TEST_ASSERT_TRUE(session_is_valid(&after_restart));
+}
+
 void test_auth_drop_other_sessions_keeps_only_the_callers(void)
 {
     LOG_MESSAGE();
@@ -1147,6 +1176,7 @@ int main(void)
     RUN_TEST(test_auth_middleware_rejects_malformed_session_cookies);
     RUN_TEST(test_auth_session_ends_a_day_after_the_login);
     RUN_TEST(test_auth_new_login_replaces_the_oldest_session);
+    RUN_TEST(test_auth_new_login_after_a_restart_still_replaces_the_oldest_session);
     RUN_TEST(test_auth_drop_other_sessions_keeps_only_the_callers);
     RUN_TEST(test_auth_drop_all_sessions_ends_every_session);
     RUN_TEST(test_auth_drop_all_sessions_before_init_is_harmless);

@@ -22,8 +22,9 @@
 #define AUTH_COOKIE_ATTRIBUTES  "; HttpOnly; SameSite=Strict; Path=/"
 #define COOKIE_MAX_LEN          (sizeof(AUTH_COOKIE_NAME "=") - 1 + AUTH_SESSION_ID_HEX_LEN + sizeof(AUTH_COOKIE_ATTRIBUTES))
 _Static_assert(COOKIE_MAX_LEN <= AUTH_COOKIE_HEADER_MAX_LEN, "the caller's buffer must hold the cookie");
-// Marks the RTC copy of the sessions as written by this firmware since the last power-up.
-#define AUTH_BACKUP_MAGIC       0x5E5510A5u
+// Marks the RTC copy of the sessions as written by this firmware since the last power-up. Give it a
+// new value whenever the layout of the copy changes, so that a copy another layout left is ignored.
+#define AUTH_BACKUP_MAGIC       0x5E5510A6u
 #define AUTH_HEX_DIGITS         "0123456789abcdef"
 #define AUTH_HEX_DIGIT_BITS     4
 #define AUTH_HEX_DIGIT_MASK     0x0F
@@ -138,20 +139,23 @@ static void save_session_buf(void)
     ESP_LOGD(TAG, "Sessions were saved to the backup buffer");
 }
 
-// A free slot if there is one, otherwise that of the oldest session: whatever logouts and expiries
-// have moved around in the table, ten newer logins push a session out.
+// The table is kept in the order of the logins: a removal closes the gap, a new session goes after
+// the others. So slot 0 holds the oldest session, also after a software restart, which keeps the ids
+// but not their creation times; with every slot taken it gives way, and ten newer logins push a
+// session out.
 static int slot_for_new_session(void)
 {
-    int oldest = 0;
+    if (!session_id_is_free(&session_buffer.ids[MAX_SESSIONS - 1])) {
+        memset(&session_buffer.ids[0], 0, sizeof(session_buffer.ids[0]));
+        session_buffer.created_ms[0] = 0;
+        defrag_session_buf();
+    }
     for (int i = 0; i < MAX_SESSIONS; i++) {
         if (session_id_is_free(&session_buffer.ids[i])) {
             return i;
         }
-        if (session_buffer.created_ms[i] < session_buffer.created_ms[oldest]) {
-            oldest = i;
-        }
     }
-    return oldest;
+    return (MAX_SESSIONS - 1);              // not reached: the last slot was freed above
 }
 
 static void add_session(const auth_session_id_t *id)
