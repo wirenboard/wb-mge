@@ -104,16 +104,6 @@ static char s_etag_css[ETAG_BUF_SIZE]  = {0};
     "This device does not accept changes from pages of another site.\n" \
     "Open the web interface of the device by its address or name.\n"
 
-// A handler registered through http_server_register_uri_handler(); the Host and Origin checks run first.
-typedef struct {
-    esp_err_t (*handler)(httpd_req_t *req);
-    void *user_ctx;
-    bool is_websocket;
-} http_server_checked_handler_t;
-
-static http_server_checked_handler_t checked_handlers[MAX_URI_HANDLERS];
-static size_t checked_handlers_count = 0;
-
 // The names the Host check lets through, kept here because the check runs on every request and a
 // read of the settings storage is slow: on a busy device it delayed every handler, the WebSocket
 // ones included, by a noticeable time. Read again once either of the two settings has been written,
@@ -255,24 +245,26 @@ static esp_err_t http_server_send_own_error(httpd_req_t *req, httpd_err_code_t e
     return ESP_FAIL;
 }
 
+// The server hands the handler the user_ctx it was registered with: here the descriptor the caller
+// registered, which is static, so it carries the real handler and its own user_ctx.
 static esp_err_t http_server_checked_handler(httpd_req_t *req)
 {
-    const http_server_checked_handler_t *checked = (const http_server_checked_handler_t *)req->user_ctx;
-    req->user_ctx = checked->user_ctx;
+    const httpd_uri_t *registered = (const httpd_uri_t *)req->user_ctx;
+    req->user_ctx = registered->user_ctx;
 
     // Not on a WebSocket: the handshake reply is the server's own, and frames have no headers.
-    if (!checked->is_websocket) {
+    if (!registered->is_websocket) {
         http_server_set_security_headers(req);
     }
 
     // Frames of an open WebSocket carry no headers: their connection passed the check at the handshake.
-    bool is_frame = (checked->is_websocket && (req->method != HTTP_GET));
-    if ((!is_frame) && (http_server_refuse_foreign_host(req, checked->is_websocket) ||
-                        http_server_refuse_foreign_origin(req, checked->is_websocket)))
+    bool is_frame = (registered->is_websocket && (req->method != HTTP_GET));
+    if ((!is_frame) && (http_server_refuse_foreign_host(req, registered->is_websocket) ||
+                        http_server_refuse_foreign_origin(req, registered->is_websocket)))
     {
         return ESP_OK;
     }
-    return checked->handler(req);
+    return registered->handler(req);
 }
 
 esp_err_t http_server_register_uri_handler(httpd_handle_t server, const httpd_uri_t *uri)
@@ -281,31 +273,9 @@ esp_err_t http_server_register_uri_handler(httpd_handle_t server, const httpd_ur
         return ESP_ERR_INVALID_ARG;
     }
 
-    // The server is restarted on a web port change and registers the same handlers again.
-    http_server_checked_handler_t *checked = NULL;
-    for (size_t i = 0; i < checked_handlers_count; i++) {
-        if ((checked_handlers[i].handler == uri->handler) && (checked_handlers[i].user_ctx == uri->user_ctx) &&
-            (checked_handlers[i].is_websocket == uri->is_websocket))
-        {
-            checked = &checked_handlers[i];
-            break;
-        }
-    }
-    if (checked == NULL) {
-        if (checked_handlers_count >= MAX_URI_HANDLERS) {
-            ESP_LOGE(TAG, "No room to register %s", uri->uri);
-            return ESP_ERR_NO_MEM;
-        }
-        checked = &checked_handlers[checked_handlers_count];
-        checked_handlers_count++;
-        checked->handler = uri->handler;
-        checked->user_ctx = uri->user_ctx;
-        checked->is_websocket = uri->is_websocket;
-    }
-
     httpd_uri_t checked_uri = *uri;
     checked_uri.handler = http_server_checked_handler;
-    checked_uri.user_ctx = checked;
+    checked_uri.user_ctx = (void *)uri;
     return httpd_register_uri_handler(server, &checked_uri);
 }
 

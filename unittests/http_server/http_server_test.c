@@ -1154,9 +1154,11 @@ void test_http_server_own_errors_carry_the_browser_security_headers(void)
     }
 }
 
-void test_http_server_registers_the_same_handler_once(void)
+// The server is restarted on a web port change and registers its handlers again: after any number
+// of restarts they are still reached through the checks.
+void test_http_server_handlers_work_after_restarts(void)
 {
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test Host check - restarts do not use up the handler table");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test registration - handlers work after restarts");
 
     mock_setting_items_set_web_port(WEB_PORT);
     for (int i = 0; i < 3; i++) {
@@ -1164,6 +1166,12 @@ void test_http_server_registers_the_same_handler_once(void)
         TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
         TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_deinit());
     }
+    esp_http_server_init();
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_set_request_header("Host", "WB-MGE-TEST");
+    mock_simulate_http_request(HTTP_GET, "/info");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_info_get_handler_called, "the handler must still be reached");
+    TEST_ASSERT_NOT_NULL_MESSAGE(find_response_header("X-Frame-Options"), "through the checks");
 
     static const httpd_uri_t null_uri = { .uri = "/null", .method = HTTP_GET, .handler = NULL };
     TEST_ASSERT_EQUAL_INT(ESP_ERR_INVALID_ARG, http_server_register_uri_handler(mock_server_handle, &null_uri));
@@ -1209,7 +1217,7 @@ int main(void)
     RUN_TEST(test_http_server_takes_changes_from_its_own_pages_and_from_scripts);
     RUN_TEST(test_http_server_lets_another_site_send_reads);
     RUN_TEST(test_http_server_closes_a_websocket_upgrade_from_another_site);
-    RUN_TEST(test_http_server_registers_the_same_handler_once);
+    RUN_TEST(test_http_server_handlers_work_after_restarts);
 
     return UNITY_END();
 }
