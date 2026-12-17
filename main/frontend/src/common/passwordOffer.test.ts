@@ -12,21 +12,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const STORAGE_KEY = 'wb-mge.password-offer-dismissed';
-
-const makeStorage = () => {
-  const items = new Map<string, string>();
-  return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      items.set(key, value);
-    },
-    removeItem: (key: string) => {
-      items.delete(key);
-    },
-  };
-};
+import { makeMemoryStorage } from '@/common/__fixtures__/memoryStorage';
+import { PASSWORD_OFFER_STORAGE_KEY } from '@/common/passwordOffer';
 
 describe('passwordOffer', () => {
   beforeEach(() => {
@@ -38,7 +25,7 @@ describe('passwordOffer', () => {
   });
 
   it('OFFER-001: with nothing stored the offer is not declined', async () => {
-    vi.stubGlobal('localStorage', makeStorage());
+    vi.stubGlobal('localStorage', makeMemoryStorage());
 
     const { passwordOfferDismissed } = await import('@/common/passwordOffer');
 
@@ -46,14 +33,14 @@ describe('passwordOffer', () => {
   });
 
   it('OFFER-002: "Not now" is kept for the next page load', async () => {
-    const storage = makeStorage();
+    const storage = makeMemoryStorage();
     vi.stubGlobal('localStorage', storage);
 
     const first = await import('@/common/passwordOffer');
     first.dismissPasswordOffer();
 
     expect(first.passwordOfferDismissed.value).toBe(true);
-    expect(storage.getItem(STORAGE_KEY)).toBe('true');
+    expect(storage.getItem(PASSWORD_OFFER_STORAGE_KEY)).toBe('true');
 
     vi.resetModules();
     const reloaded = await import('@/common/passwordOffer');
@@ -61,7 +48,7 @@ describe('passwordOffer', () => {
   });
 
   it('OFFER-003: forgetting the answer offers it again', async () => {
-    const storage = makeStorage();
+    const storage = makeMemoryStorage();
     storage.setItem(STORAGE_KEY, 'true');
     vi.stubGlobal('localStorage', storage);
 
@@ -71,7 +58,7 @@ describe('passwordOffer', () => {
     forgetPasswordOfferDismissal();
 
     expect(passwordOfferDismissed.value).toBe(false);
-    expect(storage.getItem(STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(PASSWORD_OFFER_STORAGE_KEY)).toBeNull();
   });
 
   it('OFFER-004: without storage "Not now" still holds for this page load', async () => {

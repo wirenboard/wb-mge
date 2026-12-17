@@ -12,6 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RouteLocation } from 'vue-router';
+import { makeMemoryStorage } from '@/common/__fixtures__/memoryStorage';
 
 const makeRoute = (path: string, menuName?: string, query: Record<string, string> = {}) =>
   ({ path, query, meta: { requiresAuth: path !== '/login', menuName } }) as unknown as RouteLocation;
@@ -20,7 +21,7 @@ describe('checkSession', () => {
   beforeEach(() => {
     vi.resetModules();
     // passwordOffer.ts reads localStorage when it loads; the unit tests run in node, which has none.
-    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal('localStorage', makeMemoryStorage());
   });
 
   afterEach(() => {

@@ -24,7 +24,8 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import { messages } from '@/i18n/messages';
-import { passwordOfferDismissed } from '@/common/passwordOffer';
+import { makeMemoryStorage, type MemoryStorage } from '@/common/__fixtures__/memoryStorage';
+import { PASSWORD_OFFER_STORAGE_KEY, passwordOfferDismissed } from '@/common/passwordOffer';
 import { hasSession, passwordSet } from '@/common/session';
 
 const { apiMock, showAlertMock, ApiErrorMock } = vi.hoisted(() => {
@@ -102,21 +103,6 @@ const fillCredentials = async (
 const saveButton = (wrapper: Awaited<ReturnType<typeof mountLogin>>['wrapper']) =>
   wrapper.find('button[type="submit"]').element as HTMLButtonElement;
 
-const OFFER_STORAGE_KEY = 'wb-mge.password-offer-dismissed';
-
-const makeStorage = () => {
-  const items = new Map<string, string>();
-  return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      items.set(key, value);
-    },
-    removeItem: (key: string) => {
-      items.delete(key);
-    },
-  };
-};
-
 // The state the page opens in on a device without a password: /session answered 200 with
 // password_set false and the offer was not declined in this browser.
 const openWithoutPassword = () => {
@@ -125,7 +111,7 @@ const openWithoutPassword = () => {
 };
 
 describe('Login.vue', () => {
-  let storage: ReturnType<typeof makeStorage>;
+  let storage: MemoryStorage;
 
   beforeEach(() => {
     apiMock.mockReset();
@@ -133,7 +119,7 @@ describe('Login.vue', () => {
     hasSession.value = false;
     passwordSet.value = true;
     passwordOfferDismissed.value = false;
-    storage = makeStorage();
+    storage = makeMemoryStorage();
     vi.stubGlobal('localStorage', storage);
   });
 
@@ -276,7 +262,7 @@ describe('Login.vue', () => {
     await flushPromises();
 
     expect(passwordOfferDismissed.value).toBe(true);
-    expect(storage.getItem(OFFER_STORAGE_KEY)).toBe('true');
+    expect(storage.getItem(PASSWORD_OFFER_STORAGE_KEY)).toBe('true');
     expect(apiMock).not.toHaveBeenCalledWith('settings', expect.anything());
     expect(router.currentRoute.value.path).toBe('/system');
   });

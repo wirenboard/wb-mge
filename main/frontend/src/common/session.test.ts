@@ -12,31 +12,16 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const OFFER_STORAGE_KEY = 'wb-mge.password-offer-dismissed';
-
-// passwordOffer.ts, which session.ts imports, keeps "Not now" in localStorage; the unit tests run
-// in node, which has none.
-const makeStorage = () => {
-  const items = new Map<string, string>();
-  return {
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      items.set(key, value);
-    },
-    removeItem: (key: string) => {
-      items.delete(key);
-    },
-  };
-};
+import { makeMemoryStorage, type MemoryStorage } from '@/common/__fixtures__/memoryStorage';
+import { PASSWORD_OFFER_STORAGE_KEY } from '@/common/passwordOffer';
 
 describe('useSession', () => {
-  let storage: ReturnType<typeof makeStorage>;
+  let storage: MemoryStorage;
 
   // Re-create module-level state (hasSession ref + cached probe) fresh per test.
   beforeEach(() => {
     vi.resetModules();
-    storage = makeStorage();
+    storage = makeMemoryStorage();
     vi.stubGlobal('localStorage', storage);
   });
 
@@ -151,7 +136,7 @@ describe('useSession', () => {
   });
 
   it('P3-008: a device with a password makes the browser forget "Not now"', async () => {
-    storage.setItem(OFFER_STORAGE_KEY, 'true');
+    storage.setItem(PASSWORD_OFFER_STORAGE_KEY, 'true');
     const apiMock = vi.fn().mockResolvedValue({ password_set: true });
     vi.doMock('@/utils/api', () => ({ api: apiMock }));
 
@@ -161,11 +146,11 @@ describe('useSession', () => {
 
     expect(await useSession()).toBe(true);
     expect(passwordOfferDismissed.value).toBe(false);
-    expect(storage.getItem(OFFER_STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(PASSWORD_OFFER_STORAGE_KEY)).toBeNull();
   });
 
   it('P3-009: a device without a password keeps "Not now"', async () => {
-    storage.setItem(OFFER_STORAGE_KEY, 'true');
+    storage.setItem(PASSWORD_OFFER_STORAGE_KEY, 'true');
     const apiMock = vi.fn().mockResolvedValue({ password_set: false });
     vi.doMock('@/utils/api', () => ({ api: apiMock }));
 
@@ -174,6 +159,7 @@ describe('useSession', () => {
 
     expect(await useSession()).toBe(true);
     expect(passwordOfferDismissed.value).toBe(true);
-    expect(storage.getItem(OFFER_STORAGE_KEY)).toBe('true');
+    expect(storage.getItem(PASSWORD_OFFER_STORAGE_KEY)).toBe('true');
   });
+
 });
