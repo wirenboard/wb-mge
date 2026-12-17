@@ -32,6 +32,11 @@ esp_err_t mock_setting_items_validate_error = ESP_OK; // error to return from va
 // Save-call counter (useful to check how many saves were attempted)
 int mock_setting_items_save_call_count = 0;
 
+// Reads of the login and the password, which POST /settings should not make for a request that
+// carries neither. auth.c reads the password with setting_items_read_stored(), from its own cache on
+// the device, so that one is not counted.
+int mock_setting_items_credential_reads = 0;
+
 // -------------------------------------------------------------------
 // Reset helper — call from setUp()
 // -------------------------------------------------------------------
@@ -131,11 +136,6 @@ esp_err_t setting_items_save_int(const char *key, int value)
     snprintf(buf, sizeof(buf), "%d", value);
     return store_write(key, buf);
 }
-
-// Reads of the login and the password, which POST /settings should not make for a request that
-// carries neither. auth.c reads the password with setting_items_read_stored(), from its own cache on
-// the device, so that one is not counted.
-int mock_setting_items_credential_reads = 0;
 
 esp_err_t setting_items_read_stored(const char *key, char *value)
 {
