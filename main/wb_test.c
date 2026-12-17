@@ -2,7 +2,6 @@
 #include <esp_http_server.h>
 #include "driver/gpio.h"
 #include "driver/ledc.h"
-#include "auth.h"
 #include "board_pins.h"
 #include "json_utils.h"
 #include "bridge/port_manager.h"
@@ -384,11 +383,6 @@ esp_err_t wb_test_get_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "WB Test GET request received");
 
-    if (!auth_middleware_check(req)) {
-        // Func will send 401 Unauthorized if auth fails
-        return ESP_OK;
-    }
-
     // Create success response
     cJSON *response_json = cJSON_CreateObject();
     if (response_json == NULL) {
@@ -406,11 +400,6 @@ esp_err_t wb_test_get_handler(httpd_req_t *req)
 esp_err_t wb_test_post_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "WB Test POST request received");
-
-    if (!auth_middleware_check(req)) {
-        // Func will send 401 Unauthorized if auth fails
-        return ESP_OK;
-    }
 
     cJSON *request_json = json_utils_receive_json(req);
     if (request_json == NULL) {

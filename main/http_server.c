@@ -167,7 +167,7 @@ static bool __attribute__((noinline)) http_server_refuse_foreign_host(httpd_req_
     ESP_LOGW(TAG, "Refused %s for Host \"%s\"", req->uri, name);
 
     // The handshake answer (101) has left before a WebSocket handler runs, so the connection can
-    // only be closed, as the sniffer does for an upgrade without a session.
+    // only be closed, as it is for an upgrade without a session.
     if (is_websocket && (httpd_req_get_hdr_value_len(req, "Upgrade") > 0)) {
         httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
         return true;
@@ -227,6 +227,24 @@ static bool __attribute__((noinline)) http_server_refuse_foreign_origin(httpd_re
     return true;
 }
 
+// Answers a request that needs a session and comes without one (401) and returns true; returns
+// false when it may go on, as every request may while no password is set. A WebSocket upgrade is
+// closed instead, without a reply: its 101 has left already.
+static bool http_server_refuse_without_session(httpd_req_t *req, bool is_websocket)
+{
+    if (is_websocket && (httpd_req_get_hdr_value_len(req, "Upgrade") > 0)) {
+        auth_session_id_t session = {0};
+        auth_request_session(req, &session);
+        if (auth_session_is_alive(&session)) {
+            return false;
+        }
+        ESP_LOGW(TAG, "Refused %s without a session", req->uri);
+        httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+        return true;
+    }
+    return (!auth_middleware_check(req));
+}
+
 static void http_server_set_security_headers(httpd_req_t *req)
 {
     httpd_resp_set_hdr(req, "Content-Security-Policy", HTTP_SERVER_CONTENT_SECURITY_POLICY);
@@ -246,8 +264,9 @@ static esp_err_t http_server_send_own_error(httpd_req_t *req, httpd_err_code_t e
 }
 
 // The server hands the handler the user_ctx it was registered with: here the descriptor the caller
-// registered, which is static, so it carries the real handler and its own user_ctx.
-static esp_err_t http_server_checked_handler(httpd_req_t *req)
+// registered, which is static, so it carries the real handler and its own user_ctx. The checks run
+// in this order: Host, Origin, session.
+static esp_err_t http_server_run_checked(httpd_req_t *req, bool needs_session)
 {
     const httpd_uri_t *registered = (const httpd_uri_t *)req->user_ctx;
     req->user_ctx = registered->user_ctx;
@@ -257,26 +276,49 @@ static esp_err_t http_server_checked_handler(httpd_req_t *req)
         http_server_set_security_headers(req);
     }
 
-    // Frames of an open WebSocket carry no headers: their connection passed the check at the handshake.
+    // Frames of an open WebSocket carry no headers: their connection passed the checks at the handshake.
     bool is_frame = (registered->is_websocket && (req->method != HTTP_GET));
-    if ((!is_frame) && (http_server_refuse_foreign_host(req, registered->is_websocket) ||
-                        http_server_refuse_foreign_origin(req, registered->is_websocket)))
+    if ((!is_frame) &&
+        (http_server_refuse_foreign_host(req, registered->is_websocket) ||
+         http_server_refuse_foreign_origin(req, registered->is_websocket) ||
+         (needs_session && http_server_refuse_without_session(req, registered->is_websocket))))
     {
         return ESP_OK;
     }
     return registered->handler(req);
 }
 
-esp_err_t http_server_register_uri_handler(httpd_handle_t server, const httpd_uri_t *uri)
+static esp_err_t http_server_checked_handler(httpd_req_t *req)
+{
+    return http_server_run_checked(req, true);
+}
+
+static esp_err_t http_server_public_checked_handler(httpd_req_t *req)
+{
+    return http_server_run_checked(req, false);
+}
+
+static esp_err_t http_server_register_checked(httpd_handle_t server, const httpd_uri_t *uri,
+                                              esp_err_t (*checked_handler)(httpd_req_t *req))
 {
     if ((uri == NULL) || (uri->handler == NULL)) {
         return ESP_ERR_INVALID_ARG;
     }
 
     httpd_uri_t checked_uri = *uri;
-    checked_uri.handler = http_server_checked_handler;
+    checked_uri.handler = checked_handler;
     checked_uri.user_ctx = (void *)uri;
     return httpd_register_uri_handler(server, &checked_uri);
+}
+
+esp_err_t http_server_register_uri_handler(httpd_handle_t server, const httpd_uri_t *uri)
+{
+    return http_server_register_checked(server, uri, http_server_checked_handler);
+}
+
+esp_err_t http_server_register_public_uri_handler(httpd_handle_t server, const httpd_uri_t *uri)
+{
+    return http_server_register_checked(server, uri, http_server_public_checked_handler);
 }
 
 // Serve a gzip-compressed shell asset with ETag-based revalidation.
@@ -556,18 +598,20 @@ esp_err_t http_server_init_port(uint16_t port)
             httpd_register_err_handler(http_server, (httpd_err_code_t)error, http_server_send_own_error);
         }
 
-        http_server_register_uri_handler(http_server, &auth_post);
-        http_server_register_uri_handler(http_server, &session_get);
-        http_server_register_uri_handler(http_server, &logout_post);
+        // Without a session: the login, the logout (a no-op then) and what the login page needs.
+        http_server_register_public_uri_handler(http_server, &auth_post);
+        http_server_register_public_uri_handler(http_server, &logout_post);
+        http_server_register_public_uri_handler(http_server, &hostname_get);
+        http_server_register_public_uri_handler(http_server, &index_get);
+        http_server_register_public_uri_handler(http_server, &index_css_get);
+        http_server_register_public_uri_handler(http_server, &index_js_get);
+        http_server_register_public_uri_handler(http_server, &favicon_get);
+        http_server_register_public_uri_handler(http_server, &roboto_latin_get);
+        http_server_register_public_uri_handler(http_server, &roboto_cyrillic_get);
+        http_server_register_public_uri_handler(http_server, &roboto_cyrillic_ext_get);
 
-        // static files
-        http_server_register_uri_handler(http_server, &index_get);
-        http_server_register_uri_handler(http_server, &index_css_get);
-        http_server_register_uri_handler(http_server, &index_js_get);
-        http_server_register_uri_handler(http_server, &favicon_get);
-        http_server_register_uri_handler(http_server, &roboto_latin_get);
-        http_server_register_uri_handler(http_server, &roboto_cyrillic_get);
-        http_server_register_uri_handler(http_server, &roboto_cyrillic_ext_get);
+        // Everything else needs a session while a password is set.
+        http_server_register_uri_handler(http_server, &session_get);
 
         http_server_register_uri_handler(http_server, &update_post);
         http_server_register_uri_handler(http_server, &info_get);
@@ -580,7 +624,6 @@ esp_err_t http_server_init_port(uint16_t port)
         http_server_register_uri_handler(http_server, &uptime_get);
         http_server_register_uri_handler(http_server, &wb_test_get);
         http_server_register_uri_handler(http_server, &wb_test_post);
-        http_server_register_uri_handler(http_server, &hostname_get);
         sniffer_register_handlers(http_server);
         cache_multimaster_register_handlers(http_server);
         port_manager_register_handlers(http_server);

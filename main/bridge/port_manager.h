@@ -440,7 +440,7 @@ bool port_manager_check_settings_changed(unsigned port_index);
  * (rs485_1.port_mode and rs485_2.port_mode fields) — no separate
  * status endpoint is needed.
  *
- * All handlers require authentication via auth_middleware_check().
+ * All handlers need a session: they are registered through http_server_register_uri_handler().
  *
  * @param server  Running httpd_handle_t.
  * @return ESP_OK on success.

@@ -1,6 +1,5 @@
 #include "info_handlers.h"
 #include "json_utils.h"
-#include "auth.h"
 #include "setting_items.h"
 #include "bridge.h"
 #include "bridge/port_manager.h"
@@ -266,10 +265,6 @@ esp_err_t info_get_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "System info GET request");
 
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     cJSON *response_json = cJSON_CreateObject();
     if (response_json == NULL) {
         ESP_LOGE(TAG, "Failed to create response JSON");
@@ -397,10 +392,6 @@ esp_err_t uptime_get_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "Uptime GET request");
 
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     cJSON *uptime_json = NULL;
     esp_err_t result = info_build_uptime_json(&uptime_json);
 
@@ -417,10 +408,6 @@ esp_err_t uptime_get_handler(httpd_req_t *req)
 esp_err_t ap_clients_get_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "AP clients GET request");
-
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
 
     cJSON *clients_json = NULL;
     esp_err_t result = info_build_ap_clients_json(&clients_json);

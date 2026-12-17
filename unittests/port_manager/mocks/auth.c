@@ -24,9 +24,3 @@ esp_err_t auth_session_check_handler(httpd_req_t *req)
     (void)req;
     return ESP_OK;
 }
-
-bool auth_middleware_check(httpd_req_t *req)
-{
-    (void)req;
-    return true;
-}

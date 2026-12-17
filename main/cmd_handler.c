@@ -170,11 +170,6 @@ esp_err_t cmd_post_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "Command POST request received");
 
-    if (!auth_middleware_check(req)) {
-        // Func will send 401 Unauthorized if auth fails
-        return ESP_OK;
-    }
-
     cJSON *request_json = json_utils_receive_json(req);
     if (request_json == NULL) {
         return json_utils_send_error(req, "Invalid command request JSON");

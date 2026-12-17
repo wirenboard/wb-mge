@@ -14,6 +14,7 @@ esp_err_t mock_httpd_start_return_value = ESP_OK;
 esp_err_t mock_httpd_stop_return_value = ESP_OK;
 esp_err_t mock_wifi_scan_init_return_value = ESP_OK;
 esp_err_t mock_auth_init_return_value = ESP_OK;
+bool mock_auth_has_session = true;
 
 httpd_config_t mock_captured_config = {0};
 httpd_handle_t mock_server_handle = (httpd_handle_t)0x12345678;
@@ -78,6 +79,7 @@ void esp_http_server_init(void)
     mock_httpd_stop_return_value = ESP_OK;
     mock_wifi_scan_init_return_value = ESP_OK;
     mock_auth_init_return_value = ESP_OK;
+    mock_auth_has_session = true;
 
     memset(&mock_captured_config, 0, sizeof(mock_captured_config));
     mock_captured_httpd_stop_handle = NULL;

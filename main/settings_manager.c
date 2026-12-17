@@ -1116,10 +1116,6 @@ esp_err_t settings_get_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "Settings GET request");
 
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     cJSON *response_json = NULL;
     esp_err_t result = settings_build_response_json(&response_json);
 
@@ -1157,10 +1153,6 @@ esp_err_t settings_post_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "Settings POST request");
 
     settings_save_timer_auto_init();
-
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
 
     cJSON *request_json = json_utils_receive_json(req);
     if (request_json == NULL) {

@@ -1,6 +1,5 @@
 #include "ota_handler.h"
 #include "json_utils.h"
-#include "auth.h"
 #include "cmd_handler.h"
 #include "http_server.h"
 
@@ -346,12 +345,9 @@ esp_err_t ota_update_post_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "OTA update POST request received");
 
-    // Check authentication. The state guard below deliberately sits after it: an unauthenticated
-    // caller must get the authentication answer, not a report on what the device is busy with.
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
+    // The session has been checked before this handler runs (http_server_register_uri_handler()): an
+    // unauthenticated caller gets the authentication answer, never a report on what the device is
+    // busy with.
     if (ota_state != OTA_STATE_IDLE) {
         ESP_LOGW(TAG, "OTA update refused, state: %s", ota_state_to_str(ota_state));
         json_utils_send_error_status(req, "409 Conflict", "OTA update already in progress");

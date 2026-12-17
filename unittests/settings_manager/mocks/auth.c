@@ -1,14 +1,7 @@
-// Stub for auth middleware — HTTP handler tests are not the focus here.
 #include "auth.h"
 #include "setting_items.h"
 #include <stdio.h>
 #include <string.h>
-
-bool auth_middleware_check(httpd_req_t *req)
-{
-    (void)req;
-    return true;
-}
 
 esp_err_t auth_init(void)
 {

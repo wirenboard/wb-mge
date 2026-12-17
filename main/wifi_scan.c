@@ -1,6 +1,5 @@
 #include "wifi_scan.h"
 #include "json_utils.h"
-#include "auth.h"
 #include "setting_items.h"
 
 #include <esp_log.h>
@@ -344,10 +343,6 @@ esp_err_t wifi_scan_start_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "WiFi scan start request");
 
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     cJSON *resp_json = cJSON_CreateObject();
     if (resp_json == NULL) {
         ESP_LOGE(TAG, "Failed to create response JSON");
@@ -376,10 +371,6 @@ esp_err_t wifi_scan_start_handler(httpd_req_t *req)
 esp_err_t wifi_scan_results_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "WiFi scan results request");
-
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
 
     cJSON *resp_json = NULL;
     esp_err_t result = wifi_scan_get_status_json(&resp_json);

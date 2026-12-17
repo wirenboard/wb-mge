@@ -42,7 +42,6 @@ void ota_test_env_reset(void)
     mock_json_utils_reset();
     mock_cjson_reset();
     mock_cmd_handler_reset();
-    mock_auth_reset();
 }
 
 void ota_test_make_request(httpd_req_t *req)

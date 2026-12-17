@@ -221,7 +221,19 @@ lint-frontend:
 CLANG_TIDY_OUT := /tmp/clang-tidy-out
 CLANG_TIDY_LOG := /tmp/clang-tidy-log
 
-lint-c:
+# Every handler of the web server goes through http_server_register_uri_handler(), which runs the
+# Host, Origin and session checks first: a direct httpd_register_uri_handler() outside
+# main/http_server.c would serve its URI without them.
+lint-http-handlers:
+	@out=$$($(GREP) -rn $(LINT_EXCLUDE_DIRS) --include='*.c' 'httpd_register_uri_handler(' main/ | $(GREP) -v '^main/http_server.c:'); \
+	if [ -n "$$out" ]; then \
+	    echo "$$out"; \
+	    echo "ERROR: register web handlers with http_server_register_uri_handler() (main/http_server_register.h)."; \
+	    exit 1; \
+	fi
+	@echo "OK: every web handler goes through the checks"
+
+lint-c: lint-http-handlers
 	@echo 'Running clang-tidy on main/'
 	@test -f build/compile_commands.json || { echo "ERROR: build/compile_commands.json missing. Run 'make build-idf-project' or equivalent first."; exit 1; }
 	@mkdir -p $(CLANG_TIDY_OUT) $(CLANG_TIDY_LOG)
@@ -492,7 +504,7 @@ ota-flash:
 	@rm -f $(OTA_COOKIE_FILE)
 	@echo "OTA flash complete, device is rebooting"
 
-.PHONY: all test unittests lint-frontend lint-c lint-comments test-frontend build-frontend check-idf-pins apply-idf-patches build-idf-project prepare_release clean flash flash-all monitor ota-flash coverage-combined
+.PHONY: all test unittests lint-frontend lint-c lint-http-handlers lint-comments test-frontend build-frontend check-idf-pins apply-idf-patches build-idf-project prepare_release clean flash flash-all monitor ota-flash coverage-combined
 
 # Include coverage definitions and targets
 -include unittests/build_common_coverage.mk

@@ -2,14 +2,6 @@
 #include "sniffer.h"          /* provides httpd_handle_t in __unittest_env__, before auth.h needs it */
 #include "auth.h"
 
-/* Stub implementation of auth_middleware_check for sniffer unit tests.
- * Always returns true so that HTTP handler logic under test is reachable. */
-bool auth_middleware_check(httpd_req_t *req)
-{
-    (void)req;
-    return true;
-}
-
 /* The hook sniffer_init() registers; tests call it the way auth does after a logout or after
  * dropping sessions. */
 void (*mock_auth_sessions_dropped_hook)(void) = NULL;

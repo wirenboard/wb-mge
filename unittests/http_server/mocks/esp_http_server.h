@@ -127,6 +127,9 @@ extern int mock_auth_init_call_count;
 extern esp_err_t mock_httpd_start_return_value;
 extern esp_err_t mock_wifi_scan_init_return_value;
 extern esp_err_t mock_auth_init_return_value;
+// Whether the request comes with a live session (or no password is set); without one the auth mock
+// answers 401 as the real check does.
+extern bool mock_auth_has_session;
 extern httpd_config_t mock_captured_config;
 extern httpd_handle_t mock_server_handle;
 

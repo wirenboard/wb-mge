@@ -1178,6 +1178,95 @@ void test_http_server_handlers_work_after_restarts(void)
     TEST_ASSERT_EQUAL_INT(ESP_ERR_INVALID_ARG, http_server_register_uri_handler(mock_server_handle, NULL));
 }
 
+// What works before a login: the login itself, the logout, the device name the login page shows
+// and the page's own files.
+static const char *const public_uris[] = {
+    "/auth", "/logout", "/hostname", "/", "/index.css", "/index.js", "/favicon.webp",
+    "/roboto-latin-wght-normal.woff2", "/roboto-cyrillic-wght-normal.woff2",
+    "/roboto-cyrillic-ext-wght-normal.woff2",
+};
+
+static bool is_public_uri(const char *uri)
+{
+    for (size_t i = 0; i < (sizeof(public_uris) / sizeof(public_uris[0])); i++) {
+        if (strcmp(public_uris[i], uri) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Every route the server registers needs a session but the public ones: a route added without
+// thinking about it is closed by default.
+void test_http_server_asks_every_route_but_the_public_ones_for_a_session(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test session check - every route but the public ones answers 401");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_auth_has_session = false;
+
+    int protected_routes = 0;
+    for (int i = 0; i < mock_uri_registry_count; i++) {
+        const mock_uri_registry_entry_t *entry = &mock_uri_registry[i];
+        mock_last_status[0] = '\0';
+        mock_simulate_http_request(entry->method, entry->uri);
+        if (is_public_uri(entry->uri)) {
+            TEST_ASSERT_NOT_EQUAL_MESSAGE(0, strcmp("401 Unauthorized", mock_last_status), entry->uri);
+        } else {
+            TEST_ASSERT_EQUAL_STRING_MESSAGE("401 Unauthorized", mock_last_status, entry->uri);
+            protected_routes++;
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(10, protected_routes);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_info_get_handler_called, "no protected handler may run");
+    TEST_ASSERT_EQUAL_INT(0, mock_settings_post_handler_called);
+    TEST_ASSERT_EQUAL_INT(0, mock_ota_update_post_handler_called);
+    TEST_ASSERT_EQUAL_INT(1, mock_auth_login_handler_called);
+    TEST_ASSERT_NOT_NULL_MESSAGE(find_response_header("X-Frame-Options"), "a 401 carries the security headers too");
+}
+
+// The Host check comes first: a request by a foreign name learns nothing about sessions.
+void test_http_server_checks_the_host_before_the_session(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test session check - a foreign name gets 421, not 401");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    mock_auth_has_session = false;
+    mock_set_request_header("Host", FOREIGN_HOST);
+
+    mock_simulate_http_request(HTTP_GET, "/info");
+
+    TEST_ASSERT_EQUAL_STRING("421 Misdirected Request", mock_last_status);
+    TEST_ASSERT_EQUAL_INT(0, mock_info_get_handler_called);
+}
+
+// The 101 of a WebSocket upgrade has left before any handler runs: without a session the
+// connection is closed, and its frames are never checked again.
+void test_http_server_closes_a_websocket_upgrade_without_a_session(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test session check - a WebSocket upgrade without a session is closed");
+
+    start_server_with_fake_ws_handler();
+    mock_auth_has_session = false;
+    mock_set_request_header("Upgrade", "websocket");
+
+    mock_simulate_http_request(HTTP_GET, FAKE_WS_URI);
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, fake_ws_handler_calls, "The handler must not run");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_httpd_sess_trigger_close_call_count, "The connection must be closed");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, mock_httpd_resp_send_call_count, "101 has left already: no reply after it");
+
+    mock_auth_has_session = true;
+    mock_simulate_http_request(HTTP_GET, FAKE_WS_URI);
+    TEST_ASSERT_EQUAL_INT(1, fake_ws_handler_calls);
+
+    mock_auth_has_session = false;
+    send_fake_ws_frame();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, fake_ws_handler_calls, "frames of an accepted WebSocket are not checked");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1218,6 +1307,9 @@ int main(void)
     RUN_TEST(test_http_server_lets_another_site_send_reads);
     RUN_TEST(test_http_server_closes_a_websocket_upgrade_from_another_site);
     RUN_TEST(test_http_server_handlers_work_after_restarts);
+    RUN_TEST(test_http_server_asks_every_route_but_the_public_ones_for_a_session);
+    RUN_TEST(test_http_server_checks_the_host_before_the_session);
+    RUN_TEST(test_http_server_closes_a_websocket_upgrade_without_a_session);
 
     return UNITY_END();
 }

@@ -90,7 +90,8 @@ static const httpd_uri_t coverage_dump_get = {
 
 void coverage_dump_register_handlers(httpd_handle_t server)
 {
-    http_server_register_uri_handler(server, &coverage_dump_get);
+    // Without a session: the coverage run fetches it with a plain HTTP client.
+    http_server_register_public_uri_handler(server, &coverage_dump_get);
     ESP_LOGW(TAG, "Coverage endpoint registered: GET /gcov (coverage build)");
 }
 

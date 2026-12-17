@@ -9,10 +9,15 @@ def test_unauthorized_access(api):
     """Unauthorized access test"""
     unauth_session = requests.Session()
 
+    # Every route the firmware registers but the public ones below: the web server checks the
+    # session before any handler runs, so a route missing here is one nobody thought about.
     protected_endpoints = [
-        ("/info", "GET"), ("/settings", "GET"), ("/wifi_scan/start", "POST"),
+        ("/info", "GET"), ("/settings", "GET"), ("/settings", "POST"), ("/wifi_scan/start", "POST"),
         ("/wifi_scan/results", "GET"), ("/ap_clients", "GET"), ("/uptime", "GET"),
-        ("/session", "GET"), ("/update", "POST")
+        ("/session", "GET"), ("/update", "POST"), ("/cmd", "POST"), ("/wb_test", "GET"),
+        ("/wb_test", "POST"), ("/sniffer/status", "GET"), ("/sniffer/ws", "GET"),
+        ("/ports/1/mode", "POST"), ("/ports/2/mode", "POST"), ("/ports/1/send", "POST"),
+        ("/ports/2/send", "POST"), ("/ports/1/cache", "POST"), ("/ports/2/cache", "POST"),
     ]
 
     for endpoint, method in protected_endpoints:

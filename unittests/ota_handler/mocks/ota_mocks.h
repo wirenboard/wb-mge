@@ -22,11 +22,3 @@ extern int mock_cmd_reboot_device_call_count;
 
 void mock_cmd_handler_reset(void);
 
-/* --- auth ----------------------------------------------------------------- */
-
-extern int mock_auth_middleware_check_call_count;
-
-/* false makes auth_middleware_check() answer the request with 401 and reject it. */
-void mock_auth_set_result(bool result);
-
-void mock_auth_reset(void);

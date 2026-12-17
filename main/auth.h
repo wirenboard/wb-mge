@@ -37,7 +37,8 @@ esp_err_t auth_logout_handler(httpd_req_t *req);
 esp_err_t auth_session_check_handler(httpd_req_t *req);
 
 // Authentication middleware check. Returns true if the request is authenticated, and for every
-// request while no password is set. A session ends a day after its login (or after the software
+// request while no password is set; otherwise answers it with 401 and returns false. The web server
+// runs it before every handler registered with http_server_register_uri_handler(). A session ends a day after its login (or after the software
 // restart it survived), on logout, when ten newer logins push it out, or when it is dropped below.
 bool auth_middleware_check(httpd_req_t *req);
 

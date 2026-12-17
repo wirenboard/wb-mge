@@ -1050,14 +1050,11 @@ SNIFFER_STATIC esp_err_t sniffer_ws_handler(httpd_req_t *req)
      * sniffer_init(), and the same request is expected to succeed once it is not. The
      * web UI reconnects on its own, so a transient status is what it needs to hear.
      *
-     * Caveat, the same one the auth rejection above documents: on a genuine WebSocket
-     * upgrade IDF has already put the 101 on the wire before this handler runs, so such
-     * a client sees the connection break rather than a clean 503. A plain HTTP GET to
-     * this URI (no Upgrade header) gets the real status line.
-     *
-     * Answered ahead of the auth check below on purpose: "this device is not ready to
-     * serve this endpoint" is a state, not data, and it is what any server says before
-     * it can authenticate anyone. Nothing about the sniffer or its contents leaks. */
+     * Caveat: on a genuine WebSocket upgrade IDF has already put the 101 on the wire
+     * before this handler runs, so such a client sees the connection break rather than a
+     * clean 503. A plain HTTP GET to this URI (no Upgrade header) gets the real status
+     * line. The session has been checked before the handler runs: an upgrade without one
+     * is closed by http_server_register_uri_handler(). */
     if (ws_mutex == NULL) {
         ESP_LOGW(TAG, "/sniffer/ws request before the sniffer was initialized, replying 503");
         httpd_resp_set_status(req, "503 Service Unavailable");
@@ -1068,14 +1065,8 @@ SNIFFER_STATIC esp_err_t sniffer_ws_handler(httpd_req_t *req)
     }
 
     if (req->method == HTTP_GET) {
-        /* Authenticate the upgrade request — cookie is available in the HTTP headers.
-         * IDF v5.4 limitation: cannot reject WS upgrade from the handler (ESP_FAIL is ignored
-         * by the WS layer, 101 is always sent). Instead, close the connection immediately
-         * after the upgrade if auth fails — unauthenticated clients get 101 then FIN. */
-        if (!auth_middleware_check(req)) {
-            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
-            return ESP_OK;
-        }
+        /* The session the upgrade came with, checked again later: the client is closed once
+         * that session ends. */
         auth_session_id_t session;
         auth_request_session(req, &session);
         /* The sniffer has a single client slot. Remember the client we are about to
@@ -1171,10 +1162,6 @@ SNIFFER_STATIC esp_err_t sniffer_ws_handler(httpd_req_t *req)
 
 static esp_err_t sniffer_status_handler(httpd_req_t *req)
 {
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     /* No readiness check here on purpose: this handler touches no FreeRTOS handle, only
      * the statically allocated sniff_ctx[]. Before initialisation every reason bit is
      * zero and stays zero (sniffer_enable() refuses to set one), so the honest answer —
