@@ -70,6 +70,9 @@ static portMUX_TYPE sniff_mux = portMUX_INITIALIZER_UNLOCKED;
 static QueueHandle_t sniff_queue;
 static int ws_client_fd = -1;
 static httpd_handle_t ws_server = NULL;
+// Set by sniffer_forget_server() until a server registers the handlers again, under ws_mutex: an
+// upgrade the stopping server still handles in between must not give the sniffer its handle back.
+static bool ws_server_stopping = false;
 static SemaphoreHandle_t ws_mutex = NULL;
 // The session the WS client opened the WebSocket with; set together with ws_client_fd, under ws_mutex.
 static auth_session_id_t ws_session;
@@ -1077,6 +1080,11 @@ SNIFFER_STATIC esp_err_t sniffer_ws_handler(httpd_req_t *req)
          * the web UI has, so close them here at once.
          * Policy — one client, the newest wins — matches the transparent TCP bridge. */
         xSemaphoreTake(ws_mutex, portMAX_DELAY);
+        if (ws_server_stopping) {
+            xSemaphoreGive(ws_mutex);
+            httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+            return ESP_OK;
+        }
         int            old_fd  = ws_client_fd;
         httpd_handle_t old_srv = ws_server;
         ws_server    = req->handle;
@@ -1107,8 +1115,9 @@ SNIFFER_STATIC esp_err_t sniffer_ws_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
-    /* WebSocket frame message path — auth was verified during the HTTP GET upgrade above;
-     * unauthenticated connections are closed immediately via httpd_sess_trigger_close(). */
+    /* WebSocket frame message path. Frames of an open WebSocket are not checked again: the
+     * upgrade passed the Host, Origin and session checks of http_server_register_uri_handler()
+     * before this handler ran, and an upgrade without a session was closed there. */
     httpd_ws_frame_t ws_pkt = {0};
     ws_pkt.type = HTTPD_WS_TYPE_TEXT;
 
@@ -1224,6 +1233,7 @@ esp_err_t sniffer_init(void)
         ESP_LOGE(TAG, "Failed to create WS mutex");
         return ESP_ERR_NO_MEM;
     }
+    ws_server_stopping = false;
 
     sniff_queue = xQueueCreate(SNIFFER_QUEUE_LEN, sizeof(sniff_packet_t));
     if (!sniff_queue) {
@@ -1310,6 +1320,7 @@ void sniffer_forget_server(void)
     xSemaphoreTake(ws_mutex, portMAX_DELAY);
     ws_client_fd = -1;
     ws_server = NULL;
+    ws_server_stopping = true;
     xSemaphoreGive(ws_mutex);
 }
 
@@ -1487,6 +1498,16 @@ void sniffer_disable(unsigned port_index, sniff_reason_t reason)
 
 esp_err_t sniffer_register_handlers(httpd_handle_t server)
 {
+    // A new server: upgrades are taken again. The sniffer is initialised before the web server, but
+    // without it there is no mutex to take, and no upgrade to race with either.
+    if (ws_mutex != NULL) {
+        xSemaphoreTake(ws_mutex, portMAX_DELAY);
+        ws_server_stopping = false;
+        xSemaphoreGive(ws_mutex);
+    } else {
+        ws_server_stopping = false;
+    }
+
     esp_err_t ret = http_server_register_uri_handler(server, &sniffer_ws_uri);
     if (ret != ESP_OK) {
         return ret;

@@ -746,6 +746,28 @@ void test_forgotten_server_is_not_used_by_the_session_check(void)
     TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_sess_trigger_close_called, "nothing to close on a stopped server");
 }
 
+// Between sniffer_forget_server() and httpd_stop() the old server still handles requests: an
+// upgrade there must not give the sniffer the handle of a server about to be freed.
+void test_upgrade_on_a_stopping_server_is_closed_until_the_next_one_registers(void)
+{
+    sniffer_forget_server();
+    open_ws_client_of_session(5);
+    TEST_ASSERT_EQUAL_MESSAGE(-1, sniffer_test_get_ws_client_fd(), "the stopping server must not be kept");
+
+    mock_esp_http_server_reset();
+    httpd_req_t client = {
+        .handle = (httpd_handle_t)0xCAFE,
+        .method = HTTP_GET,
+        .aux    = (void *)(intptr_t)42,
+    };
+    sniffer_ws_handler(&client);
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_httpd_sess_trigger_close_called, "the upgrade must be closed");
+
+    TEST_ASSERT_EQUAL(ESP_OK, sniffer_register_handlers((httpd_handle_t)0xBEEF));
+    open_ws_client_of_session(5);
+    TEST_ASSERT_EQUAL_MESSAGE(42, sniffer_test_get_ws_client_fd(), "the next server takes upgrades again");
+}
+
 void test_ws_client_close_skips_recycled_non_ws_fd(void)
 {
     httpd_req_t client = {
@@ -789,6 +811,7 @@ int main(void)
     RUN_TEST(test_ws_client_is_closed_once_its_session_has_ended);
     RUN_TEST(test_ws_client_of_an_expired_session_is_closed_by_the_periodic_check);
     RUN_TEST(test_forgotten_server_is_not_used_by_the_session_check);
+    RUN_TEST(test_upgrade_on_a_stopping_server_is_closed_until_the_next_one_registers);
     RUN_TEST(test_ws_client_close_skips_recycled_non_ws_fd);
     RUN_TEST(test_ws_dispatch_slave_response_below_min_len_not_fed);
 
