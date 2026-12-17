@@ -26,6 +26,7 @@ import requests
 import websocket
 
 from api_client import WBMGEAPI
+from auth_helpers import restore_suite_credentials
 
 NEW_PASSWORD = "operator12"
 SESSION_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
@@ -42,15 +43,6 @@ def _login(api, password=WBMGEAPI.DEFAULT_PASSWORD):
 
 def _session_status(api, session):
     return session.get(f"{api.base_url}/session", timeout=10).status_code
-
-
-def _restore_suite_credentials(api, snapshot):
-    """A factory reset leads back whatever password the test left; execute_command() then gives the
-    device the suite's one again, and every other setting is put back from the snapshot."""
-    resp = api.execute_command("set_default_settings")
-    assert resp.status_code == 200, f"set_default_settings failed: {resp.status_code} {resp.text}"
-    resp = api.update_settings(snapshot)
-    assert resp.status_code == 200 and resp.json().get("success") is True, resp.text
 
 
 def _open_sniffer_ws(api, session):
@@ -110,7 +102,7 @@ def test_password_change_ends_every_other_session(api):
         assert _session_status(api, other) == 401, "the other session must end with the old password"
         assert api.get_session().status_code == 200, "the session that changed the password stays"
     finally:
-        _restore_suite_credentials(api, snapshot)
+        restore_suite_credentials(api, snapshot)
 
 
 def test_resending_the_stored_credentials_keeps_every_session(api):
@@ -158,7 +150,7 @@ def test_password_change_closes_the_sniffer_websocket(api):
             ws.close()
         except Exception:
             pass
-        _restore_suite_credentials(api, snapshot)
+        restore_suite_credentials(api, snapshot)
 
 
 def test_logout_closes_the_sniffer_websocket_of_that_session_only(api):

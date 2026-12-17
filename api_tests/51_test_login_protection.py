@@ -20,22 +20,15 @@ import pytest
 import requests
 
 from api_client import WBMGEAPI
+from auth_helpers import LOCKED_ERROR, post_auth, wait_out_and_log_in
 
 FREE_ATTEMPTS = 5
 WRONG_PASSWORD = "not-the-password"
 NEW_PASSWORD = "operator12"
-LOCKED_ERROR = "Too many failed login attempts"
 WRONG_ERROR = "Invalid login or password"
 PASS_EQUALS_LOGIN_ERROR = "Password must differ from the login"
 # Longest lock the tests below can run into; waited out before giving the client back.
 LONGEST_LOCK_S = 2
-
-
-def _post_auth(api, login, password):
-    """POST /auth from a client of its own, so the shared api session keeps its cookie."""
-    resp = requests.post(f"{api.base_url}/auth", json={"login": login, "pass": password}, timeout=10)
-    assert resp.status_code == 200, f"POST /auth must answer 200, got {resp.status_code}: {resp.text}"
-    return resp.json()
 
 
 @pytest.fixture
@@ -54,19 +47,8 @@ def no_password(api):
         f"cannot put the settings back: {resp.status_code} {resp.text}"
 
 
-def _wait_out_and_log_in(api):
-    """Leave the client unlocked for the tests that follow: a successful login clears its record."""
-    deadline = time.monotonic() + LONGEST_LOCK_S + 3
-    while True:
-        data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WBMGEAPI.DEFAULT_PASSWORD)
-        if data.get("auth") is True:
-            return
-        assert time.monotonic() < deadline, f"the client is still locked: {data}"
-        time.sleep(data.get("retry_after", 1))
-
-
 def test_password_set_is_reported_at_login_and_in_the_session(api):
-    data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WBMGEAPI.DEFAULT_PASSWORD)
+    data = post_auth(api, WBMGEAPI.DEFAULT_PASSWORD)
     assert data.get("auth") is True
     assert data.get("password_set") is True
 
@@ -76,9 +58,9 @@ def test_password_set_is_reported_at_login_and_in_the_session(api):
 
 
 def test_refused_login_says_nothing_about_the_password(api):
-    data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WRONG_PASSWORD)
+    data = post_auth(api, WRONG_PASSWORD)
     assert data == {"error": WRONG_ERROR, "auth": False}
-    _wait_out_and_log_in(api)
+    wait_out_and_log_in(api, WBMGEAPI.DEFAULT_PASSWORD, LONGEST_LOCK_S)
 
 
 @pytest.mark.parametrize("password", ["", "short12", WBMGEAPI.LEGACY_PASSWORD])
@@ -90,7 +72,7 @@ def test_password_shorter_than_8_characters_is_refused(api, password):
     assert body.get("success") is False
     assert body.get("error") != "Current password is wrong", body
     assert api.get_session().json() == {"password_set": True}
-    assert _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WBMGEAPI.DEFAULT_PASSWORD).get("auth") is True
+    assert post_auth(api, WBMGEAPI.DEFAULT_PASSWORD).get("auth") is True
 
 
 def test_password_equal_to_the_login_is_refused(api):
@@ -156,45 +138,45 @@ def test_first_password_needs_no_current_one_and_logs_its_client_in(api, no_pass
     resp = setter.get(f"{api.base_url}/session", timeout=10)
     assert resp.status_code == 200 and resp.json() == {"password_set": True}, resp.text
 
-    assert _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WRONG_PASSWORD).get("auth") is False
-    data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WBMGEAPI.DEFAULT_PASSWORD)
+    assert post_auth(api, WRONG_PASSWORD).get("auth") is False
+    data = post_auth(api, WBMGEAPI.DEFAULT_PASSWORD)
     assert data.get("auth") is True and data.get("password_set") is True, data
 
 
 def test_client_waits_after_five_failed_logins(api):
     try:
         for attempt in range(FREE_ATTEMPTS):
-            data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WRONG_PASSWORD)
+            data = post_auth(api, WRONG_PASSWORD)
             assert data == {"error": WRONG_ERROR, "auth": False}, f"failure {attempt + 1}: {data}"
 
         # The fifth failure locks the client for 1 s. Waiting that out and failing once more makes
         # it 2 s, a window wide enough for the next request to land in even on a slow emulator.
         time.sleep(1.1)
-        data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WRONG_PASSWORD)
+        data = post_auth(api, WRONG_PASSWORD)
         assert data == {"error": WRONG_ERROR, "auth": False}
 
-        data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WBMGEAPI.DEFAULT_PASSWORD)
+        data = post_auth(api, WBMGEAPI.DEFAULT_PASSWORD)
         assert data.get("auth") is False, "a waiting client is refused even with the right password"
         assert data.get("error") == LOCKED_ERROR
         assert data.get("retry_after") in (1, 2), data
         assert "password_set" not in data
 
         time.sleep(data["retry_after"] + 0.2)
-        data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WBMGEAPI.DEFAULT_PASSWORD)
+        data = post_auth(api, WBMGEAPI.DEFAULT_PASSWORD)
         assert data.get("auth") is True, "the right password gets in once the wait is over"
     finally:
-        _wait_out_and_log_in(api)
+        wait_out_and_log_in(api, WBMGEAPI.DEFAULT_PASSWORD, LONGEST_LOCK_S)
 
 
 def test_successful_login_restores_the_free_attempts(api):
     try:
         for _ in range(FREE_ATTEMPTS - 1):
-            assert _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WRONG_PASSWORD).get("auth") is False
-        assert _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WBMGEAPI.DEFAULT_PASSWORD).get("auth") is True
+            assert post_auth(api, WRONG_PASSWORD).get("auth") is False
+        assert post_auth(api, WBMGEAPI.DEFAULT_PASSWORD).get("auth") is True
 
         for _ in range(FREE_ATTEMPTS - 1):
-            data = _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WRONG_PASSWORD)
+            data = post_auth(api, WRONG_PASSWORD)
             assert data.get("error") == WRONG_ERROR, f"the earlier failures must not add up: {data}"
-        assert _post_auth(api, WBMGEAPI.DEFAULT_LOGIN, WBMGEAPI.DEFAULT_PASSWORD).get("auth") is True
+        assert post_auth(api, WBMGEAPI.DEFAULT_PASSWORD).get("auth") is True
     finally:
-        _wait_out_and_log_in(api)
+        wait_out_and_log_in(api, WBMGEAPI.DEFAULT_PASSWORD, LONGEST_LOCK_S)

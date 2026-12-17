@@ -20,6 +20,7 @@ import pytest
 
 import qemu_ports
 from conftest import QEMU_LOG_PATH, build_gateway_fixture
+from modbus_helpers import closed_by_server
 
 WEB_SLOTS = 12                  # HTTP_SERVER_MAX_OPEN_SOCKETS in http_server.h
 GATEWAY_MAX_CLIENTS = 8         # MODBUS_TCP_MAX_CLIENTS in modbus_tcp.h
@@ -35,17 +36,6 @@ def _connect(port):
     return sock
 
 
-def _closed_by_server(sock, timeout_s):
-    """True when the server closes the connection within timeout_s without sending anything."""
-    sock.settimeout(timeout_s)
-    try:
-        return sock.recv(1) == b""
-    except (ConnectionResetError, BrokenPipeError):
-        return True
-    except socket.timeout:
-        return False
-
-
 @pytest.fixture
 def cache_server_on_forwarded_port(api):
     """The cache server on the guest port QEMU forwards, put back as it was afterwards."""
@@ -57,7 +47,7 @@ def cache_server_on_forwarded_port(api):
     deadline = time.monotonic() + 15
     while True:                       # the server restarts in a task of its own
         sock = _connect(qemu_ports.CACHE_MODBUS_HOST_PORT)
-        closed = _closed_by_server(sock, 0.5)
+        closed = closed_by_server(sock, 0.5)
         sock.close()
         if not closed:
             break
@@ -102,7 +92,7 @@ def test_web_interface_answers_with_every_slot_held_by_idle_clients(api):
 
         resp = api.session.get(f"{api.base_url}/info", timeout=20)
         assert resp.status_code == 200, f"the web interface must answer: {resp.status_code}"
-        assert any(_closed_by_server(sock, 0.2) for sock in idle), \
+        assert any(closed_by_server(sock, 0.2) for sock in idle), \
             "the least recently used idle session must have made room"
     finally:
         _close_all(idle)
@@ -118,15 +108,15 @@ def test_cache_server_admits_a_limited_number_of_clients(cache_server_on_forward
 
         extra = _connect(qemu_ports.CACHE_MODBUS_HOST_PORT)
         try:
-            assert _closed_by_server(extra, 5), "a client beyond the limit must be closed at once"
+            assert closed_by_server(extra, 5), "a client beyond the limit must be closed at once"
         finally:
             extra.close()
-        assert not any(_closed_by_server(sock, 0.5) for sock in clients), "the admitted clients stay"
+        assert not any(closed_by_server(sock, 0.5) for sock in clients), "the admitted clients stay"
 
         clients.pop(0).close()
         time.sleep(0.5)                 # let the receiver task see the close and free the place
         clients.append(_connect(qemu_ports.CACHE_MODBUS_HOST_PORT))
-        assert not _closed_by_server(clients[-1], 2), "a freed place must be taken again"
+        assert not closed_by_server(clients[-1], 2), "a freed place must be taken again"
     finally:
         _close_all(clients)
 
@@ -147,20 +137,20 @@ def test_gateway_ports_and_cache_server_share_a_pool_of_clients(
         held += _connect_all(qemu_ports.CACHE_MODBUS_HOST_PORT, CACHE_MAX_CLIENTS)
         held += _connect_all(qemu_ports.GATEWAY_HOST_PORT, POOL_SIZE - CACHE_MAX_CLIENTS)
         time.sleep(1.0)
-        assert not any(_closed_by_server(sock, 0.2) for sock in held), "the pool has room for all of them"
+        assert not any(closed_by_server(sock, 0.2) for sock in held), "the pool has room for all of them"
 
         # The gateway ports still have places of their own, the pool has none.
         for port in (qemu_ports.GATEWAY_HOST_PORT, qemu_ports.TRANSPARENT_PORT2_HOST_PORT):
             extra = _connect(port)
             try:
-                assert _closed_by_server(extra, 5), f"port {port}: a client beyond the pool must be closed"
+                assert closed_by_server(extra, 5), f"port {port}: a client beyond the pool must be closed"
             finally:
                 extra.close()
 
         held.pop(0).close()             # a cache client leaves and gives its place back
         time.sleep(0.5)
         held.append(_connect(qemu_ports.TRANSPARENT_PORT2_HOST_PORT))
-        assert not _closed_by_server(held[-1], 2), "the freed place in the pool must be taken again"
+        assert not closed_by_server(held[-1], 2), "the freed place in the pool must be taken again"
     finally:
         _close_all(held)
 
@@ -186,7 +176,7 @@ def test_web_interface_answers_with_every_modbus_place_and_web_slot_taken(
         held += _connect_all(qemu_ports.CACHE_MODBUS_HOST_PORT, CACHE_MAX_CLIENTS)
         held += _connect_all(qemu_ports.GATEWAY_HOST_PORT, POOL_SIZE - CACHE_MAX_CLIENTS)
         time.sleep(1.0)
-        closed = [i for i, sock in enumerate(held) if _closed_by_server(sock, 0.2)]
+        closed = [i for i, sock in enumerate(held) if closed_by_server(sock, 0.2)]
         assert not closed, f"every Modbus client within the limits must be admitted; closed: {closed}"
 
         held += _connect_all(qemu_ports.HTTP_HOST_PORT, WEB_SLOTS)

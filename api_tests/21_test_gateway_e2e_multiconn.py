@@ -21,7 +21,7 @@ import time
 import pytest
 
 from conftest import build_gateway_fixture
-from modbus_helpers import make_mbap_request, recv_modbus_tcp_response
+from modbus_helpers import closed_by_server, make_mbap_request, recv_modbus_tcp_response
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -303,17 +303,6 @@ def _request(sock, txid):
     return raw
 
 
-def _closed_by_server(sock, timeout_s=5.0):
-    """True when the server closes the connection without answering."""
-    sock.settimeout(timeout_s)
-    try:
-        return sock.recv(1) == b""
-    except (ConnectionResetError, BrokenPipeError):
-        return True
-    except socket.timeout:
-        return False
-
-
 def _connect():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(GATEWAY_CONNECT_TIMEOUT)
@@ -345,7 +334,7 @@ def test_gateway_multiconn_client_limit(gateway_slave):
 
         extra = _connect()       # the TCP handshake is lwIP's; the gateway then closes it
         try:
-            assert _closed_by_server(extra), "a client beyond the limit must be closed at once"
+            assert closed_by_server(extra), "a client beyond the limit must be closed at once"
         finally:
             extra.close()
 

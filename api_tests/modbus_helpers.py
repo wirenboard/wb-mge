@@ -39,6 +39,17 @@ def recv_exactly(sock: socket.socket, n: int) -> bytes:
     return buf
 
 
+def closed_by_server(sock: socket.socket, timeout_s: float = 5.0) -> bool:
+    """True when the server closes the connection within timeout_s without sending anything."""
+    sock.settimeout(timeout_s)
+    try:
+        return sock.recv(1) == b""
+    except (ConnectionResetError, BrokenPipeError):
+        return True
+    except socket.timeout:
+        return False
+
+
 def recv_modbus_tcp_response(sock: socket.socket, deadline: float) -> bytes:
     """Receive one complete Modbus TCP response frame within the given deadline.
 
