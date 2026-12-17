@@ -424,6 +424,11 @@ static bool effective_str_equals(cJSON *parent, const char *json_key, const char
 // it.
 static bool validate_credentials(cJSON *request_json)
 {
+    // First, so that the common request, which changes neither, reads nothing from the storage.
+    if (!settings_request_changes_credentials(request_json)) {
+        return true;
+    }
+
     char stored_login[SETTING_ITEM_MAX_STR_LEN] = {0};
     char stored_pass[SETTING_ITEM_MAX_STR_LEN] = {0};
     (void)setting_items_read(KEY_LOGIN, stored_login);
@@ -433,10 +438,6 @@ static bool validate_credentials(cJSON *request_json)
     cJSON *pass_item = cJSON_GetObjectItem(request_json, "pass");
     const char *login = cJSON_IsString(login_item) ? login_item->valuestring : stored_login;
     const char *pass = cJSON_IsString(pass_item) ? pass_item->valuestring : stored_pass;
-
-    if (!settings_request_changes_credentials(request_json)) {
-        return true;
-    }
     return (strncmp(login, pass, SETTING_ITEM_MAX_STR_LEN) != 0);
 }
 

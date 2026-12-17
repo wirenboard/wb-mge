@@ -29,6 +29,7 @@ extern int       mock_auth_check_current_password_called;
 extern char      mock_auth_check_current_password_last[64];
 extern bool      mock_auth_check_current_password_last_was_null;
 extern uint32_t  mock_auth_client_wait_seconds;
+extern int       mock_setting_items_credential_reads;
 void             mock_json_utils_set_request(cJSON *request);
 const char      *mock_json_utils_last_response_error(void);
 int              mock_json_utils_last_response_retry_after(void);
@@ -1800,6 +1801,20 @@ void test_post_credentials_change_while_the_client_waits_says_how_long(void)
     TEST_ASSERT_EQUAL_INT(8, mock_json_utils_last_response_retry_after());
 }
 
+// Every save of every card is a POST /settings, and a read of the storage is slow: a request that
+// carries no login or password must not read them.
+void test_post_without_credentials_does_not_read_them(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Settings without a login or password do not read the stored ones");
+    LOG_MESSAGE();
+
+    post_settings("{\"hostname\": \"my-device\"}");
+
+    TEST_ASSERT_EQUAL_STRING("my-device", read_setting(KEY_HOSTNAME));
+    TEST_ASSERT_EQUAL_INT(0, mock_setting_items_credential_reads);
+}
+
 // Resending the stored password needs no current password, but its success would tell a client that
 // has to wait after failed logins that it guessed right.
 void test_post_resending_the_stored_password_while_the_client_waits_is_refused(void)
@@ -1948,6 +1963,7 @@ int main(void)
     RUN_TEST(test_post_resending_the_stored_password_while_the_client_waits_is_refused);
     RUN_TEST(test_post_resending_the_stored_login_while_the_client_waits_is_refused);
     RUN_TEST(test_post_settings_without_credentials_do_not_wait);
+    RUN_TEST(test_post_without_credentials_does_not_read_them);
 
     return UNITY_END();
 }

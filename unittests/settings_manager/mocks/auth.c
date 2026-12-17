@@ -78,7 +78,7 @@ uint32_t auth_client_wait_seconds(httpd_req_t *req)
 bool auth_password_is_set(void)
 {
     char pass[SETTING_ITEM_MAX_STR_LEN] = {0};
-    if (setting_items_read(KEY_PASS, pass) != ESP_OK) {
+    if (setting_items_read_stored(KEY_PASS, pass) != ESP_OK) {
         return true;
     }
     return (pass[0] != '\0');
