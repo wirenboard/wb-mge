@@ -7,11 +7,11 @@ const WEB_PASS_PATTERN = /^[ -~]{8,31}$/;
 export interface SettingsImport {
   // What goes to POST /settings; current_pass is added to it once the user has typed it.
   settings: Settings;
-  // The file changes the login or the web interface password, which the device takes only together
-  // with the current password.
+  // The file changes the login or the web interface password, which a device with a password takes
+  // only together with the current one.
   needsCurrentPass: boolean;
-  // The file held a web interface password the device would refuse, e.g. the factory one, so it is
-  // left out rather than have the device refuse the whole file.
+  // The file held a web interface password the device would refuse, e.g. admin, the factory password
+  // of earlier versions, so it is left out rather than have the device refuse the whole file.
   passSkipped: boolean;
 }
 
@@ -20,7 +20,7 @@ export interface SettingsImport {
 // and the web interface password load either way. The access point password loads only from a file
 // of this firmware (it has ap_pass_source): in an older one it is usually the other device's own,
 // derived from its MAC, and would replace the unique password of this one.
-export const prepareSettingsImport = (file: Settings, currentLogin: string): SettingsImport => {
+export const prepareSettingsImport = (file: Settings, currentLogin: string, passwordSet: boolean): SettingsImport => {
   const settings: Settings = JSON.parse(JSON.stringify(file));
   delete settings.current_pass;
 
@@ -35,6 +35,6 @@ export const prepareSettingsImport = (file: Settings, currentLogin: string): Set
     passSkipped = true;
   }
 
-  const needsCurrentPass = (settings.pass !== undefined) || (login !== currentLogin);
+  const needsCurrentPass = passwordSet && ((settings.pass !== undefined) || (login !== currentLogin));
   return { settings, needsCurrentPass, passSkipped };
 };

@@ -9,6 +9,7 @@
  *             file then needs no current password for it.
  * IMP-U-005 - another login needs the current password even without a password in the file.
  * IMP-U-006 - a current password left in the file is never sent as it is.
+ * IMP-U-007 - a device without a password needs no current password, whatever the file changes.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -59,7 +60,7 @@ const olderFile = (): Settings => {
 
 describe('prepareSettingsImport', () => {
   it('IMP-U-001: a file without passwords loads as it is', () => {
-    const prepared = prepareSettingsImport(currentFile(), CURRENT_LOGIN);
+    const prepared = prepareSettingsImport(currentFile(), CURRENT_LOGIN, true);
 
     expect(prepared.settings).toEqual(currentFile());
     expect(prepared.needsCurrentPass).toBe(false);
@@ -67,7 +68,7 @@ describe('prepareSettingsImport', () => {
   });
 
   it('IMP-U-002: an older file loads the network key and the web password, not the access point one', () => {
-    const prepared = prepareSettingsImport(olderFile(), CURRENT_LOGIN);
+    const prepared = prepareSettingsImport(olderFile(), CURRENT_LOGIN, true);
 
     expect(prepared.settings.wifi?.sta_pass).toBe('office-key');
     expect(prepared.settings.pass).toBe('integrator-1');
@@ -80,7 +81,7 @@ describe('prepareSettingsImport', () => {
     const file = currentFile();
     file.wifi!.ap_pass = 'site-ap-key';
 
-    const prepared = prepareSettingsImport(file, CURRENT_LOGIN);
+    const prepared = prepareSettingsImport(file, CURRENT_LOGIN, true);
 
     expect(prepared.settings.wifi?.ap_pass).toBe('site-ap-key');
     expect(prepared.needsCurrentPass).toBe(false);
@@ -92,26 +93,34 @@ describe('prepareSettingsImport', () => {
       file.pass = pass;
       file.login = pass === CURRENT_LOGIN.padEnd(8, '1') ? pass : CURRENT_LOGIN;
 
-      const prepared = prepareSettingsImport(file, CURRENT_LOGIN);
+      const prepared = prepareSettingsImport(file, CURRENT_LOGIN, true);
 
       expect(prepared.settings, pass).not.toHaveProperty('pass');
       expect(prepared.passSkipped, pass).toBe(true);
     }
 
-    const prepared = prepareSettingsImport({ ...olderFile(), pass: 'admin' }, CURRENT_LOGIN);
+    const prepared = prepareSettingsImport({ ...olderFile(), pass: 'admin' }, CURRENT_LOGIN, true);
     expect(prepared.needsCurrentPass).toBe(false);
   });
 
   it('IMP-U-005: another login needs the current password', () => {
-    const prepared = prepareSettingsImport({ ...currentFile(), login: 'operator' }, CURRENT_LOGIN);
+    const prepared = prepareSettingsImport({ ...currentFile(), login: 'operator' }, CURRENT_LOGIN, true);
 
     expect(prepared.settings.login).toBe('operator');
     expect(prepared.needsCurrentPass).toBe(true);
   });
 
   it('IMP-U-006: a current password left in the file is not sent', () => {
-    const prepared = prepareSettingsImport({ ...currentFile(), current_pass: 'stale' }, CURRENT_LOGIN);
+    const prepared = prepareSettingsImport({ ...currentFile(), current_pass: 'stale' }, CURRENT_LOGIN, true);
 
     expect(prepared.settings).not.toHaveProperty('current_pass');
+  });
+
+  it('IMP-U-007: a device without a password needs no current password', () => {
+    const prepared = prepareSettingsImport({ ...olderFile(), login: 'operator' }, CURRENT_LOGIN, false);
+
+    expect(prepared.settings.pass).toBe('integrator-1');
+    expect(prepared.settings.login).toBe('operator');
+    expect(prepared.needsCurrentPass).toBe(false);
   });
 });

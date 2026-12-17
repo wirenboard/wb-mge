@@ -7,6 +7,9 @@
  * CFG-I-003 - a web interface password the device would refuse is not sent, and the user is told.
  * CFG-I-004 - cancelling the current password sends nothing.
  * CFG-I-005 - a refused current password keeps the file loaded for another try.
+ * CFG-I-006 - a device without a password loads the file at once, and its password is set from then on.
+ * CFG-I-007 - a file the device took but could not read back counts as loaded.
+ * CFG-I-008 - a file the device refused leaves the device without a password.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -15,10 +18,17 @@ import { ref } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { messages } from '@/i18n/messages';
 
+import { passwordSet } from '@/common/session';
+
 const updateSettingsMock = vi.fn();
 const showAlertMock = vi.fn();
 
+const { SettingsRefreshErrorMock } = vi.hoisted(() => ({
+  SettingsRefreshErrorMock: class SettingsRefreshError extends Error {},
+}));
+
 vi.mock('@/common/settings', () => ({
+  SettingsRefreshError: SettingsRefreshErrorMock,
   useSettings: () => ({
     data: ref({ login: 'admin' }),
     updateSettings: updateSettingsMock,
@@ -59,6 +69,7 @@ describe('Configuration.vue - loading a settings file', () => {
   beforeEach(() => {
     updateSettingsMock.mockReset();
     showAlertMock.mockReset();
+    passwordSet.value = true;
   });
 
   it('CFG-I-001: a file without passwords is sent at once', async () => {
@@ -128,6 +139,45 @@ describe('Configuration.vue - loading a settings file', () => {
 
     expect(wrapper.find('#import-current-password').exists()).toBe(true);
     expect(updateSettingsMock).toHaveBeenCalledTimes(1);
+
+    wrapper.unmount();
+  });
+
+  it('CFG-I-006: a device without a password loads the file at once and has a password after it', async () => {
+    passwordSet.value = false;
+    const wrapper = await mountConfiguration();
+
+    await loadFile(wrapper, olderFile);
+
+    expect(wrapper.find('#import-current-password').exists()).toBe(false);
+    const sent = updateSettingsMock.mock.calls.at(-1)![0];
+    expect(sent.pass).toBe('integrator-1');
+    expect(sent).not.toHaveProperty('current_pass');
+    expect(passwordSet.value).toBe(true);
+
+    wrapper.unmount();
+  });
+
+  it('CFG-I-007: a file the device took but could not read back counts as loaded', async () => {
+    passwordSet.value = false;
+    updateSettingsMock.mockRejectedValueOnce(new SettingsRefreshErrorMock('connection_error'));
+    const wrapper = await mountConfiguration();
+
+    await loadFile(wrapper, olderFile);
+
+    expect(passwordSet.value).toBe(true);
+
+    wrapper.unmount();
+  });
+
+  it('CFG-I-008: a file the device refused leaves the device without a password', async () => {
+    passwordSet.value = false;
+    updateSettingsMock.mockRejectedValueOnce(new Error('Invalid settings'));
+    const wrapper = await mountConfiguration();
+
+    await loadFile(wrapper, olderFile);
+
+    expect(passwordSet.value).toBe(false);
 
     wrapper.unmount();
   });

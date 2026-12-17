@@ -2,7 +2,8 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAlerts } from '@/common/alert';
-import { useSettings } from '@/common/settings';
+import { passwordSet } from '@/common/session';
+import { SettingsRefreshError, useSettings } from '@/common/settings';
 import type { Settings } from '@/common/types';
 import Button from '@/components/Button.vue';
 import InfoRow from '@/components/InfoRow.vue';
@@ -43,8 +44,16 @@ const applyImport = async (prepared: SettingsImport) => {
     await updateSettings(prepared.settings);
   } catch (err) {
     // updateSettings() has already told the user why; a file waiting for the current password stays.
+    // A failed re-read still means the device took the file.
     console.error('Failed to load the settings file', err);
-    return;
+    if (!(err instanceof SettingsRefreshError)) {
+      return;
+    }
+  }
+  // Had the device no password, the one from the file is its first, and the device has answered
+  // with a session for this browser.
+  if (prepared.settings.pass !== undefined) {
+    passwordSet.value = true;
   }
   cancelImport();
   if (prepared.passSkipped) {
@@ -60,7 +69,8 @@ const loadWithCurrentPassword = async () => {
 const handleFileChange = () => {
   const reader = new FileReader();
   reader.onload = async () => {
-    const prepared = prepareSettingsImport(JSON.parse(reader.result as string) as Settings, data.value!.login);
+    const prepared = prepareSettingsImport(
+      JSON.parse(reader.result as string) as Settings, data.value!.login, passwordSet.value);
     fileInput.value!.value = null;
     if (prepared.needsCurrentPass) {
       pendingImport.value = prepared;
@@ -147,7 +157,7 @@ const handleFileChange = () => {
     "reset": "Reset",
     "set_default_settings": "Factory reset",
     "factory_reset_confirm": "Are you sure you want to do a factory reset?",
-    "secrets_not_in_file": "Passwords are not saved to the file. Passwords the file does hold, written in by hand or saved by an older firmware, are loaded; the web interface one needs the current password. The access point password from a file of an older firmware is not loaded: each device has its own.",
+    "secrets_not_in_file": "Passwords are not saved to the file. Passwords the file does hold, written in by hand or saved by an older firmware, are loaded; the web interface one needs the current password, if one is set. The access point password from a file of an older firmware is not loaded: each device has its own.",
     "current_password": "Current password",
     "import_current_password_hint": "The file changes the username or the web interface password",
     "import_load": "Load",
@@ -163,7 +173,7 @@ const handleFileChange = () => {
     "reset": "Сброс к заводским настройкам",
     "set_default_settings": "Сбросить",
     "factory_reset_confirm": "Вы уверены, что хотите сделать сброс к заводским настройкам?",
-    "secrets_not_in_file": "Пароли в файл не сохраняются. Пароли, которые в файле есть, вписанные вручную или сохранённые прежней прошивкой, загружаются; для пароля веб-интерфейса нужен текущий. Пароль точки доступа из файла прежней прошивки не загружается: у каждого прибора он свой.",
+    "secrets_not_in_file": "Пароли в файл не сохраняются. Пароли, которые в файле есть, вписанные вручную или сохранённые прежней прошивкой, загружаются; для пароля веб-интерфейса нужен текущий, если пароль задан. Пароль точки доступа из файла прежней прошивки не загружается: у каждого прибора он свой.",
     "current_password": "Текущий пароль",
     "import_current_password_hint": "Файл меняет имя пользователя или пароль веб-интерфейса",
     "import_load": "Загрузить",
@@ -179,7 +189,7 @@ const handleFileChange = () => {
     "reset": "Қалпына келтіру",
     "set_default_settings": "Зауыттық баптауларға қайтару",
     "factory_reset_confirm": "Зауыттық баптауларға қайтаруды қалайсыз ба?",
-    "secrets_not_in_file": "Құпиясөздер файлға сақталмайды. Файлдағы құпиясөздер, қолмен жазылған немесе бұрынғы микробағдарлама сақтаған, жүктеледі; веб-интерфейс құпиясөзі үшін ағымдағы құпиясөз қажет. Бұрынғы микробағдарлама файлындағы кіру нүктесінің құпиясөзі жүктелмейді: әр құрылғының өз құпиясөзі бар.",
+    "secrets_not_in_file": "Құпиясөздер файлға сақталмайды. Файлдағы құпиясөздер, қолмен жазылған немесе бұрынғы микробағдарлама сақтаған, жүктеледі; веб-интерфейс құпиясөзі үшін ағымдағы құпиясөз қажет, егер ол орнатылған болса. Бұрынғы микробағдарлама файлындағы кіру нүктесінің құпиясөзі жүктелмейді: әр құрылғының өз құпиясөзі бар.",
     "current_password": "Ағымдағы құпиясөз",
     "import_current_password_hint": "Файл пайдаланушы атын немесе веб-интерфейс құпиясөзін өзгертеді",
     "import_load": "Жүктеу",
@@ -195,7 +205,7 @@ const handleFileChange = () => {
     "reset": "Ripristina",
     "set_default_settings": "Ripristino di fabbrica",
     "factory_reset_confirm": "Sei sicuro di voler ripristinare le impostazioni di fabbrica?",
-    "secrets_not_in_file": "Le password non vengono salvate nel file. Quelle presenti nel file, scritte a mano o salvate da un firmware precedente, vengono caricate; per quella dell'interfaccia web serve la password attuale. La password del punto di accesso da un file di un firmware precedente non viene caricata: ogni dispositivo ha la sua.",
+    "secrets_not_in_file": "Le password non vengono salvate nel file. Quelle presenti nel file, scritte a mano o salvate da un firmware precedente, vengono caricate; per quella dell'interfaccia web serve la password attuale, se ne è impostata una. La password del punto di accesso da un file di un firmware precedente non viene caricata: ogni dispositivo ha la sua.",
     "current_password": "Password attuale",
     "import_current_password_hint": "Il file cambia il nome utente o la password dell'interfaccia web",
     "import_load": "Carica",
@@ -211,7 +221,7 @@ const handleFileChange = () => {
     "reset": "Zurücksetzen",
     "set_default_settings": "Werkseinstellungen zurücksetzen",
     "factory_reset_confirm": "Möchten Sie wirklich auf Werkseinstellungen zurücksetzen?",
-    "secrets_not_in_file": "Passwörter werden nicht in der Datei gespeichert. Passwörter, die die Datei enthält, von Hand eingetragen oder von einer älteren Firmware gespeichert, werden geladen; für das der Weboberfläche ist das aktuelle Passwort nötig. Das Passwort des Zugangspunkts aus der Datei einer älteren Firmware wird nicht geladen: Jedes Gerät hat sein eigenes.",
+    "secrets_not_in_file": "Passwörter werden nicht in der Datei gespeichert. Passwörter, die die Datei enthält, von Hand eingetragen oder von einer älteren Firmware gespeichert, werden geladen; für das der Weboberfläche ist das aktuelle Passwort nötig, falls eines gesetzt ist. Das Passwort des Zugangspunkts aus der Datei einer älteren Firmware wird nicht geladen: Jedes Gerät hat sein eigenes.",
     "current_password": "Aktuelles Passwort",
     "import_current_password_hint": "Die Datei ändert den Benutzernamen oder das Passwort der Weboberfläche",
     "import_load": "Laden",
