@@ -24,9 +24,11 @@ export const markSignedIn = (passwordIsSet: boolean) => {
 };
 
 // The device took a first or a new password. Had it none, it has answered with a session for this
-// browser.
+// browser. Like seeing the device with a password at sign-in, this forgets "Not now", so after a
+// factory reset the offer comes back.
 export const markPasswordSet = () => {
   passwordSet.value = true;
+  forgetPasswordOfferDismissal();
 };
 
 // Cached in-flight/result of the /session probe. Reused so the cold-load guard

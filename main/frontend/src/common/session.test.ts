@@ -177,8 +177,10 @@ describe('useSession', () => {
     forgetPasswordOfferDismissal();
     expect(passwordOfferPending.value).toBe(true);
 
+    dismissPasswordOffer();
     markPasswordSet();
     expect(passwordOfferPending.value).toBe(false);
+    expect(storage.getItem(PASSWORD_OFFER_STORAGE_KEY)).toBeNull();
   });
 
   it('P3-011: signing in to a device with a password forgets "Not now"', async () => {
