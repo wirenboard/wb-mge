@@ -798,6 +798,40 @@ void test_auth_session_ends_a_day_after_the_login(void)
     TEST_ASSERT_FALSE(session_is_valid(&session));
 }
 
+// Ten sessions live at once, and an eleventh login replaces the oldest one. A logout in between
+// moves the others in the table; the oldest must still be the one to go, not whatever sits where
+// the next login used to be written.
+void test_auth_new_login_replaces_the_oldest_session(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - beyond ten sessions the oldest one goes");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    session_cookie_t sessions[11];
+    for (int i = 0; i < 11; i++) {
+        sessions[i] = login_and_get_session();
+        advance_time_ms(1000);
+    }
+    TEST_ASSERT_FALSE_MESSAGE(session_is_valid(&sessions[0]), "the eleventh login replaces the first");
+
+    use_session(&sessions[5]);
+    TEST_ASSERT_EQUAL(ESP_OK, auth_logout_handler(&req));
+    session_cookie_t into_the_free_slot = login_and_get_session();
+    advance_time_ms(1000);
+    session_cookie_t newest = login_and_get_session();
+
+    TEST_ASSERT_FALSE_MESSAGE(session_is_valid(&sessions[1]), "the oldest session left must go");
+    TEST_ASSERT_TRUE_MESSAGE(session_is_valid(&sessions[10]), "a newer session must stay");
+    for (int i = 2; i < 10; i++) {
+        if (i != 5) {
+            TEST_ASSERT_TRUE(session_is_valid(&sessions[i]));
+        }
+    }
+    TEST_ASSERT_TRUE(session_is_valid(&into_the_free_slot));
+    TEST_ASSERT_TRUE(session_is_valid(&newest));
+}
+
 void test_auth_drop_other_sessions_keeps_only_the_callers(void)
 {
     LOG_MESSAGE();
@@ -1112,6 +1146,7 @@ int main(void)
     RUN_TEST(test_auth_session_cookie_carries_128_random_bits);
     RUN_TEST(test_auth_middleware_rejects_malformed_session_cookies);
     RUN_TEST(test_auth_session_ends_a_day_after_the_login);
+    RUN_TEST(test_auth_new_login_replaces_the_oldest_session);
     RUN_TEST(test_auth_drop_other_sessions_keeps_only_the_callers);
     RUN_TEST(test_auth_drop_all_sessions_ends_every_session);
     RUN_TEST(test_auth_drop_all_sessions_before_init_is_harmless);

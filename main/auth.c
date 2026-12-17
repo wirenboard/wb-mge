@@ -32,7 +32,6 @@ _Static_assert(COOKIE_MAX_LEN <= AUTH_COOKIE_HEADER_MAX_LEN, "the caller's buffe
 typedef struct {
     auth_session_id_t ids[MAX_SESSIONS];
     int64_t created_ms[MAX_SESSIONS];
-    int current_index;
 } session_buffer_t;
 
 static const char *TAG = "auth";
@@ -75,7 +74,6 @@ static inline void session_unlock(void)
 // only when the reset reason is ESP_RST_SW, and rewritten on every change of the sessions.
 // The creation times are not kept: after a restart the day of a session counts from the restart.
 static RTC_NOINIT_ATTR auth_session_id_t backup_session_ids[MAX_SESSIONS];
-static RTC_NOINIT_ATTR int backup_current_index;
 static RTC_NOINIT_ATTR uint32_t backup_magic;
 
 
@@ -115,9 +113,7 @@ static void defrag_session_buf(void)
         }
     }
 
-    session_buffer.current_index = write % MAX_SESSIONS;
-
-    ESP_LOGD(TAG, "Session buffer was defragmented, current_index: %d", session_buffer.current_index);
+    ESP_LOGD(TAG, "Session buffer was defragmented, %d sessions", write);
 }
 
 static void load_session_buf(void)
@@ -132,28 +128,37 @@ static void load_session_buf(void)
     for (int i = 0; i < MAX_SESSIONS; i++) {
         session_buffer.created_ms[i] = now_ms;
     }
-    if ((backup_current_index >= 0) && (backup_current_index < MAX_SESSIONS)) {
-        session_buffer.current_index = backup_current_index;
-    } else {
-        session_buffer.current_index = 0;
-    }
-    ESP_LOGD(TAG, "Sessions were read from the backup buffer, current_index: %d", session_buffer.current_index);
+    ESP_LOGD(TAG, "Sessions were read from the backup buffer");
 }
 
 static void save_session_buf(void)
 {
     memcpy(&backup_session_ids[0], &session_buffer.ids[0], sizeof(backup_session_ids));
-    backup_current_index = session_buffer.current_index;
     backup_magic = AUTH_BACKUP_MAGIC;
     ESP_LOGD(TAG, "Sessions were saved to the backup buffer");
 }
 
+// A free slot if there is one, otherwise that of the oldest session: whatever logouts and expiries
+// have moved around in the table, ten newer logins push a session out.
+static int slot_for_new_session(void)
+{
+    int oldest = 0;
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        if (session_id_is_free(&session_buffer.ids[i])) {
+            return i;
+        }
+        if (session_buffer.created_ms[i] < session_buffer.created_ms[oldest]) {
+            oldest = i;
+        }
+    }
+    return oldest;
+}
+
 static void add_session(const auth_session_id_t *id)
 {
-    int slot = session_buffer.current_index;
+    int slot = slot_for_new_session();
     session_buffer.ids[slot] = *id;
     session_buffer.created_ms[slot] = auth_now_ms();
-    session_buffer.current_index = (slot + 1) % MAX_SESSIONS;
     save_session_buf();
     ESP_LOGD(TAG, "Session added to slot %d", slot);
 }
@@ -665,7 +670,6 @@ void auth_reset_for_test(void)
 {
     memset(&session_buffer, 0, sizeof(session_buffer));
     memset(&backup_session_ids[0], 0, sizeof(backup_session_ids));
-    backup_current_index = 0;
     backup_magic = 0;
     login_limiter_reset();
     sessions_dropped_hook = NULL;
