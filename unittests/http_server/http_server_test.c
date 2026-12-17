@@ -33,6 +33,8 @@ void mock_setting_items_set_web_port(int port);
 void mock_setting_items_set_allowed_hosts(const char *value);
 int mock_setting_items_hostname_reads(void);
 void mock_setting_items_fail_next_reads(int count);
+extern int mock_sniffer_forget_server_called;
+extern int mock_sniffer_forget_server_stops_before;
 void mock_setting_items_write_other(void);
 
 // Return the value recorded for a response header set during request handling,
@@ -886,6 +888,24 @@ void test_http_server_host_check_reads_the_names_again_only_after_they_change(vo
     TEST_ASSERT_EQUAL_INT(2, mock_setting_items_hostname_reads() - reads);
 }
 
+// The sniffer keeps the handle of the server for its WebSocket client: it has to let go of it before
+// httpd_stop() frees the server.
+void test_http_server_deinit_makes_the_sniffer_forget_the_server_first(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test deinit - the sniffer forgets the server before it stops");
+
+    mock_setting_items_set_web_port(WEB_PORT);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_init());
+    int forgets = mock_sniffer_forget_server_called;
+    int stops = mock_httpd_stop_call_count;
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, http_server_deinit());
+
+    TEST_ASSERT_EQUAL_INT(forgets + 1, mock_sniffer_forget_server_called);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(stops, mock_sniffer_forget_server_stops_before, "before httpd_stop()");
+    TEST_ASSERT_EQUAL_INT(stops + 1, mock_httpd_stop_call_count);
+}
+
 // A failed read of the names is not kept: answered by empty names until the next write, the device
 // would refuse its own name for good.
 void test_http_server_reads_the_names_again_after_a_failed_read(void)
@@ -1179,6 +1199,7 @@ int main(void)
     RUN_TEST(test_http_server_refusals_carry_the_browser_security_headers);
     RUN_TEST(test_http_server_own_errors_carry_the_browser_security_headers);
     RUN_TEST(test_http_server_reads_the_names_again_after_a_failed_read);
+    RUN_TEST(test_http_server_deinit_makes_the_sniffer_forget_the_server_first);
     RUN_TEST(test_http_server_refuses_an_overlong_host);
     RUN_TEST(test_http_server_passes_the_user_ctx_of_the_handler);
     RUN_TEST(test_http_server_closes_a_websocket_upgrade_with_a_foreign_host);

@@ -729,6 +729,22 @@ void test_ws_client_of_an_expired_session_is_closed_by_the_periodic_check(void)
     TEST_ASSERT_EQUAL(-1, sniffer_test_get_ws_client_fd());
 }
 
+// A web server restart (a new web port) frees the server the WebSocket client belonged to: after
+// sniffer_forget_server() neither the periodic check nor the end of a session may use its handle.
+void test_forgotten_server_is_not_used_by_the_session_check(void)
+{
+    open_ws_client_of_session(5);
+    mock_auth_session_alive = false;
+
+    sniffer_forget_server();
+    TEST_ASSERT_EQUAL_MESSAGE(-1, sniffer_test_get_ws_client_fd(), "the client went with the server");
+
+    mock_esp_timer_callback(NULL);
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_queue_work_called, "nothing may be queued to a stopped server");
+    mock_auth_sessions_dropped_hook();
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_httpd_sess_trigger_close_called, "nothing to close on a stopped server");
+}
+
 void test_ws_client_close_skips_recycled_non_ws_fd(void)
 {
     httpd_req_t client = {
@@ -771,6 +787,7 @@ int main(void)
     RUN_TEST(test_ws_handler_eviction_skips_recycled_non_ws_fd);
     RUN_TEST(test_ws_client_is_closed_once_its_session_has_ended);
     RUN_TEST(test_ws_client_of_an_expired_session_is_closed_by_the_periodic_check);
+    RUN_TEST(test_forgotten_server_is_not_used_by_the_session_check);
     RUN_TEST(test_ws_client_close_skips_recycled_non_ws_fd);
     RUN_TEST(test_ws_dispatch_slave_response_below_min_len_not_fed);
 

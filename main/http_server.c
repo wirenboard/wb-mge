@@ -632,6 +632,9 @@ esp_err_t http_server_init_port(uint16_t port)
 esp_err_t http_server_deinit(void)
 {
     if (http_server != NULL) {
+        // The sniffer keeps the handle for its WebSocket client and checks that client's session
+        // from a timer: it has to let go of the handle before httpd_stop() frees it.
+        sniffer_forget_server();
         esp_err_t ret = httpd_stop(http_server);
         if (ret == ESP_OK) {
             ESP_LOGW(TAG, "HTTP server stopped");

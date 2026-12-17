@@ -1308,6 +1308,18 @@ void sniffer_close_client(void)
     }
 }
 
+void sniffer_forget_server(void)
+{
+    if (ws_mutex == NULL) {
+        return;
+    }
+
+    xSemaphoreTake(ws_mutex, portMAX_DELAY);
+    ws_client_fd = -1;
+    ws_server = NULL;
+    xSemaphoreGive(ws_mutex);
+}
+
 // Runs in the server task: auth calls it after a logout or after dropping sessions, and
 // session_check_timer_cb() queues it there. The handshake runs in that task too, so no new client
 // can take the slot between the check and the close.
@@ -1336,15 +1348,19 @@ static void session_check_work(void *arg)
 }
 
 // Runs in the esp_timer task, which must not wait for ws_mutex or for auth, so the check itself
-// is queued to the server task. The two word-sized reads need no lock: a stale value only moves
-// the check to the next period.
+// is queued to the server task, and a busy mutex only moves the check to the next period. The mutex
+// is held while the work is queued: sniffer_forget_server() takes it before the server stops, so the
+// handle used here cannot be freed in between.
 static void session_check_timer_cb(void *arg)
 {
     (void)arg;
-    httpd_handle_t srv = ws_server;
-    if ((srv != NULL) && (ws_client_fd >= 0)) {
-        (void)httpd_queue_work(srv, session_check_work, NULL);
+    if ((ws_mutex == NULL) || (xSemaphoreTake(ws_mutex, 0) != pdTRUE)) {
+        return;
     }
+    if ((ws_server != NULL) && (ws_client_fd >= 0)) {
+        (void)httpd_queue_work(ws_server, session_check_work, NULL);
+    }
+    xSemaphoreGive(ws_mutex);
 }
 
 void sniffer_attach(unsigned port_index, serial_desc_t *serial_desc)
