@@ -31,11 +31,6 @@ esp_err_t setting_items_read_stored(const char *key, char *value)
     return ESP_OK;
 }
 
-esp_err_t setting_items_read(const char *key, char *value)
-{
-    return setting_items_read_stored(key, value);
-}
-
 // The next reads of the storage fail, as NVS does when it cannot open a handle.
 void mock_setting_items_fail_next_reads(int count)
 {

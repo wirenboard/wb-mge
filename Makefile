@@ -225,7 +225,12 @@ CLANG_TIDY_LOG := /tmp/clang-tidy-log
 # Host, Origin and session checks first: a direct httpd_register_uri_handler() outside
 # main/http_server.c would serve its URI without them.
 lint-http-handlers:
-	@out=$$($(GREP) -rn $(LINT_EXCLUDE_DIRS) --include='*.c' 'httpd_register_uri_handler(' main/ | $(GREP) -v '^main/http_server.c:'); \
+	@out=$$($(GREP) -rn $(LINT_EXCLUDE_DIRS) --include='*.c' 'httpd_register_uri_handler(' main/); rc=$$?; \
+	if [ $$rc -ne 0 ]; then \
+	    echo "ERROR: grep failed or found no registration at all, not even the one in main/http_server.c."; \
+	    exit 1; \
+	fi; \
+	out=$$(printf '%s\n' "$$out" | $(GREP) -v '^main/http_server.c:'); \
 	if [ -n "$$out" ]; then \
 	    echo "$$out"; \
 	    echo "ERROR: register web handlers with http_server_register_uri_handler() (main/http_server_register.h)."; \

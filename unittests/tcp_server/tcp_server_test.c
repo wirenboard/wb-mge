@@ -713,8 +713,9 @@ void test_acceptor_registers_last_client_sock_on_admit(void)
         "the acceptor must register the admitted socket, so the client is reachable "
         "before its receiver task is scheduled");
     /* Admitting a connection must NOT move the generation on. A pair captured before this
-     * admit is still safe: the fd this client got was free only because the socket that held
-     * it had been closed, and every close goes through retire_client_conn(), which bumps. An
+     * admit is still safe: the last registered holder of this fd was closed by
+     * retire_client_conn(), which bumps, and a client turned away before registration was never
+     * captured. An
      * extra bump here would only invalidate the in-flight replies of the OTHER clients
      * sharing this descriptor — visible on the uncapped modbus gateway, where a stranger
      * connecting would cost every master a retry. */
@@ -790,7 +791,7 @@ void test_shared_pool_place_is_taken_on_admit_and_given_back_when_the_client_lea
 /* A client turned away by a limit was never registered, so no reply can be on its way to it: its
  * close must not move the generation on, or every master already admitted on the port would lose
  * its in-flight reply each time a client over the limit tries to connect. */
-static void run_acceptor_with_one_rejected_client(tcp_desc_t *desc)
+static void run_acceptor_with_one_rejected_client(void)
 {
     TaskFunction_t acceptor = mock_xTaskCreate_data.pvTaskCode;
     void *acceptor_args = mock_xTaskCreate_data.pvParameters;
@@ -811,7 +812,7 @@ void test_client_rejected_by_the_server_limit_leaves_the_generation_alone(void)
     desc->active_connections = 1;
     desc->last_client_sock = 7;
 
-    run_acceptor_with_one_rejected_client(desc);
+    run_acceptor_with_one_rejected_client();
 
     TEST_ASSERT_EQUAL_UINT32(0u, tcp_desc_conn_generation(desc));
     TEST_ASSERT_GREATER_OR_EQUAL_MESSAGE(1, mock_close_call_count, "the rejected socket must be closed");
@@ -831,7 +832,7 @@ void test_client_rejected_by_the_shared_pool_leaves_the_generation_alone(void)
     tcp_server_set_max_connections(desc, 4);
     tcp_server_join_pool(desc, &pool);
 
-    run_acceptor_with_one_rejected_client(desc);
+    run_acceptor_with_one_rejected_client();
 
     TEST_ASSERT_EQUAL_UINT32(0u, tcp_desc_conn_generation(desc));
     TEST_ASSERT_GREATER_OR_EQUAL(1, mock_close_call_count);

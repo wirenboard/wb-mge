@@ -1223,7 +1223,12 @@ void test_http_server_asks_every_route_but_the_public_ones_for_a_session(void)
     TEST_ASSERT_EQUAL_INT(0, mock_settings_post_handler_called);
     TEST_ASSERT_EQUAL_INT(0, mock_ota_update_post_handler_called);
     TEST_ASSERT_EQUAL_INT(1, mock_auth_login_handler_called);
-    TEST_ASSERT_NOT_NULL_MESSAGE(find_response_header("X-Frame-Options"), "a 401 carries the security headers too");
+
+    // The headers recorded so far include those of the public routes: start afresh for one 401.
+    mock_header_count = 0;
+    mock_simulate_http_request(HTTP_GET, "/info");
+    TEST_ASSERT_EQUAL_STRING("401 Unauthorized", mock_last_status);
+    assert_browser_security_headers();
 }
 
 // The Host check comes first: a request by a foreign name learns nothing about sessions.
