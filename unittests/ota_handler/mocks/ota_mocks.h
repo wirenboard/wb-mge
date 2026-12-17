@@ -2,7 +2,7 @@
 
 /* Control and observation for the ota_handler mocks that stand in for project modules and therefore
  * have no header of their own to declare their knobs in (they are compiled against the real
- * json_utils.h, cmd_handler.h and auth.h). The mocks of ESP-IDF APIs declare theirs in the stub
+ * json_utils.h and cmd_handler.h). The mocks of ESP-IDF APIs declare theirs in the stub
  * headers that replace the IDF ones: esp_http_server.h, esp_ota_ops.h, cJSON.h. */
 
 #include <stdbool.h>

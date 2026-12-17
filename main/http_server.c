@@ -107,9 +107,9 @@ static char s_etag_css[ETAG_BUF_SIZE]  = {0};
 // The names the Host check lets through, kept here because the check runs on every request and a
 // read of the settings storage is slow: on a busy device it delayed every handler, the WebSocket
 // ones included, by a noticeable time. Read again once either of the two settings has been written,
-// and only then: a write of any other setting, such as the port mode a client often sets right
-// before it opens the sniffer WebSocket, leaves them be. Only the server task uses it, so it needs
-// no lock.
+// or after a read that failed, and only then: a write of any other setting, such as the port mode a
+// client often sets right before it opens the sniffer WebSocket, leaves them be. Only the server task
+// uses it, so it needs no lock.
 typedef struct {
     bool valid;
     uint32_t hostname_generation;

@@ -689,8 +689,9 @@ static void tcp_server_task(void *pvParameters)
         // clobber the fd of the client currently being served.
         //
         // conn_generation is deliberately NOT moved on here — see register_client_conn().
-        // An admit cannot make an earlier capture unsafe: the fd this client got was free
-        // only because the socket that held it was closed, and that close bumped.
+        // An admit cannot make an earlier capture unsafe: a pair can only have been captured for
+        // a registered client, and the last registered holder of this fd was retired with a bump
+        // (a rejected client in between was never registered, so nothing captured it).
         register_client_conn(desc, client_sock);
 
         __atomic_fetch_add(&desc->active_connections, 1, __ATOMIC_SEQ_CST);

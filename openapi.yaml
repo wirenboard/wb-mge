@@ -138,6 +138,8 @@ paths:
   /logout:
     post:
       summary: Logout current session
+      description: Needs no session; without one it changes nothing.
+      security: []  # No authentication required
       responses:
         '200':
           description: Logout result
@@ -160,8 +162,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
 
   /update:
     post:
@@ -901,6 +901,7 @@ paths:
   /:
     get:
       summary: Get main application page
+      security: []  # No authentication required
       description: Serves the main HTML interface
       responses:
         '200':
@@ -919,6 +920,7 @@ paths:
   /index.css:
     get:
       summary: Get application CSS styles
+      security: []  # No authentication required
       description: Serves the compressed CSS stylesheet
       responses:
         '200':
@@ -937,6 +939,7 @@ paths:
   /index.js:
     get:
       summary: Get application JavaScript
+      security: []  # No authentication required
       description: Serves the compressed JavaScript application
       responses:
         '200':
@@ -1042,8 +1045,6 @@ paths:
                     pattern: '^[a-zA-Z0-9-]+$'
               example:
                 hostname: "my-device"
-        '401':
-          $ref: '#/components/responses/UnauthorizedError'
 
   /sniffer/status:
     get:

@@ -12,9 +12,10 @@ make qemu-web
 ```
 
 **Web Interface:** http://localhost:21000
-**Login / Password:** none on a fresh flash image: the web interface offers to set them. After
-`make qemu-test` the image keeps the password of the API tests (`WBMGEAPI.DEFAULT_PASSWORD` in
-`api_tests/api_client.py`).
+**Login / Password:** none: `make qemu-web` writes a fresh flash image on every start, and the web
+interface offers to set them. Once the API tests have been run against a running QEMU (see "Running
+tests against an already-running QEMU"), it has their password, `WBMGEAPI.DEFAULT_PASSWORD` in
+`api_tests/api_client.py`.
 
 > **Ports follow a slot.** Every host port below (web UI, Modbus gateway, UART chardevs,
 > IO bus) is derived from `WB_MGE_PORT_SLOT` by `api_tests/qemu_ports.py`, so several

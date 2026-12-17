@@ -1,4 +1,4 @@
-/* Binary 6 of the OTA suite: timeouts that are interrupted by accepted data must not add up.
+/* Binary 5 of the OTA suite: timeouts that are interrupted by accepted data must not add up.
  *
  * The counterpart of ota_stall_abort_test. A link that is alive but bad (Wi-Fi at the edge of range)
  * produces timeouts too — many more of them than the limit, over a long upload. What separates it

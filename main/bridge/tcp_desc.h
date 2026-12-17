@@ -142,7 +142,9 @@ typedef struct tcp_desc_t {
     // it cannot be created; NULL only on a descriptor built by hand (unit-test fixtures).
     SemaphoreHandle_t conn_lock;
     // Counts RETIREMENTS of connections on this descriptor: incremented under conn_lock by
-    // retire_client_conn(), the sole place a client socket is closed. Registering a
+    // retire_client_conn(), the sole place a registered client socket is closed (a client the
+    // acceptor turns away before registering it is closed by reject_client_conn() without a bump:
+    // no pair can have been captured for it). Registering a
     // connection does not bump it, deliberately — an fd number can only start meaning a
     // different connection after a close, so bumping on close alone is what a captured pair
     // needs, and bumping on admit as well would only add false negatives (see
