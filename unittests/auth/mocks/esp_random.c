@@ -1,4 +1,5 @@
 #include "esp_random.h"
+#include <string.h>
 
 #define MOCK_RANDOM_QUEUE_LEN   8
 
@@ -26,5 +27,15 @@ void mock_esp_random_push(uint32_t value)
 {
     if (queued_count < MOCK_RANDOM_QUEUE_LEN) {
         queued[queued_count++] = value;
+    }
+}
+
+void esp_fill_random(void *buf, size_t len)
+{
+    uint8_t *out = buf;
+    for (size_t i = 0; i < len; i += sizeof(uint32_t)) {
+        uint32_t word = esp_random();
+        size_t n = ((len - i) < sizeof(word)) ? (len - i) : sizeof(word);
+        memcpy(&out[i], &word, n);
     }
 }

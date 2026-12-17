@@ -126,3 +126,9 @@ void sniffer_enable(unsigned port_index, sniff_reason_t reason);
 void sniffer_disable(unsigned port_index, sniff_reason_t reason);
 
 esp_err_t sniffer_register_handlers(httpd_handle_t server);
+
+// The web server is about to stop: forgets it and its WebSocket client, whose socket goes with it,
+// so that the session check and the packet sends that start from now on do not use its handle, and
+// an upgrade the stopping server still handles is closed. sniffer_register_handlers() of the next
+// server takes upgrades again. Call before httpd_stop().
+void sniffer_forget_server(void);

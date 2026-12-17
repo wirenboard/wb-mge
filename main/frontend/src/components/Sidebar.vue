@@ -20,6 +20,7 @@ import GridSidebarIcon from '@/assets/gridSidebarIcon.svg?component';
 import RepeatIcon from '@/assets/repeatIcon.svg?component';
 import { useHostname } from '@/common/hostname';
 import { useInfo } from '@/common/info';
+import { passwordSet } from '@/common/session';
 import { useSettings } from '@/common/settings';
 import { documentation, support, email, website } from '@/common/links';
 
@@ -160,7 +161,7 @@ watch(
           {{ t('link_buy') }}
         </a>
       </div>
-      <RouterLink to="/logout" class="sidebar-logout">
+      <RouterLink v-if="passwordSet" to="/logout" class="sidebar-logout">
         <LogoutIcon class="sidebar-icon" />
         {{ t('logout') }}
       </RouterLink>

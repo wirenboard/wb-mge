@@ -1,4 +1,5 @@
 #include "port_manager.h"
+#include "http_server_register.h"
 #include "bridge.h"
 #include "repeater.h"
 #include "sniffer.h"
@@ -8,7 +9,6 @@
 #include "setting_items.h"
 #include "settings_manager.h"
 #include "rs485_stats.h"
-#include "auth.h"
 #include "json_utils.h"
 #include "modbus_helpers.h"
 
@@ -1403,10 +1403,6 @@ PORT_MANAGER_STATIC int hex_str_to_bytes(const char *hex, uint8_t *out, size_t o
 
 static esp_err_t port_send_handler(httpd_req_t *req, unsigned port_index)
 {
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     cJSON *req_json = json_utils_receive_json(req);
     if (!req_json) {
         return json_utils_send_error(req, "Invalid JSON");
@@ -1462,10 +1458,6 @@ static esp_err_t port2_send_handler(httpd_req_t *req)
 
 PORT_MANAGER_STATIC esp_err_t port_set_mode_handler(httpd_req_t *req, unsigned port_index)
 {
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     cJSON *req_json = json_utils_receive_json(req);
     if (!req_json) {
         return json_utils_send_error(req, "Invalid JSON");
@@ -1551,10 +1543,6 @@ static esp_err_t port2_set_mode_handler(httpd_req_t *req)
 
 PORT_MANAGER_STATIC esp_err_t port_set_cache_handler(httpd_req_t *req, unsigned port_index)
 {
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     cJSON *req_json = json_utils_receive_json(req);
     if (!req_json) {
         return json_utils_send_error(req, "Invalid JSON");
@@ -1657,17 +1645,17 @@ static const httpd_uri_t uri_port2_cache = {
 
 esp_err_t port_manager_register_handlers(httpd_handle_t server)
 {
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port1_mode),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port1_mode),
                         TAG, "Failed to register POST /ports/1/mode");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port2_mode),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port2_mode),
                         TAG, "Failed to register POST /ports/2/mode");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port1_send),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port1_send),
                         TAG, "Failed to register POST /ports/1/send");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port2_send),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port2_send),
                         TAG, "Failed to register POST /ports/2/send");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port1_cache),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port1_cache),
                         TAG, "Failed to register POST /ports/1/cache");
-    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uri_port2_cache),
+    ESP_RETURN_ON_ERROR(http_server_register_uri_handler(server, &uri_port2_cache),
                         TAG, "Failed to register POST /ports/2/cache");
 
     ESP_LOGI(TAG, "HTTP handlers registered");

@@ -24,6 +24,7 @@ extern bool mock_validate_wifi_password_called;
 void mock_reset_validator_flags(void);
 
 bool validate_hostname(const char *value);
+bool validate_allowed_hosts(const char *value);
 bool validate_ssid(const char *value);
 bool validate_sta_ssid(const char *value);
 bool validate_port(const char *value);

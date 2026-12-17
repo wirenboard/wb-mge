@@ -839,6 +839,37 @@ void test_init_cleanup_on_task_create_failure(void)
 }
 
 /* ============================================================
+ * TC-INIT3 - the session check timer comes before the WS task: when it cannot be created,
+ * no task is left waiting on the queue the cleanup deletes
+ * ============================================================ */
+extern bool mock_esp_timer_create_should_fail;
+
+void test_init_cleanup_on_session_timer_failure_leaves_no_task(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE,
+        "TC-INIT3: a session timer failure must come before the WS task is created");
+    LOG_MESSAGE();
+
+    mock_freertos_queue_reset();
+    mock_freertos_timers_reset();
+    mock_freertos_task_reset();
+    mock_freertos_semaphore_reset();
+
+    mock_esp_timer_create_should_fail = true;
+    esp_err_t err = sniffer_init();
+    mock_esp_timer_create_should_fail = false;
+
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(ESP_OK, err, "sniffer_init must fail when the session timer cannot be created");
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_xTaskCreate_data.called,
+        "the WS task must not exist when the queue it waits on is deleted");
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_vQueueDelete_data.called,
+        "the sniffer queue must be deleted on the failure path");
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_vSemaphoreDelete_called,
+        "the WS mutex must be deleted on the failure path");
+}
+
+/* ============================================================
  * TC-INIT2 — sniffer_init() releases the WS mutex when the queue cannot be created
  * ============================================================ */
 void test_init_cleanup_on_queue_create_failure(void)
@@ -2676,6 +2707,7 @@ int main(void)
     RUN_TEST(test_max_length_fm_encapsulated_frame_not_truncated);
     RUN_TEST(test_init_cleanup_on_task_create_failure);
     RUN_TEST(test_init_cleanup_on_queue_create_failure);
+    RUN_TEST(test_init_cleanup_on_session_timer_failure_leaves_no_task);
     RUN_TEST(test_tc17_recursive_stream_split_two_frames);
     RUN_TEST(test_cache_reason_does_not_change_timeout);
     RUN_TEST(test_clearing_last_reason_does_not_change_timeout);

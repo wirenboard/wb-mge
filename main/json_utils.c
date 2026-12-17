@@ -1,10 +1,21 @@
 #include "json_utils.h"
 
+#include <assert.h>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <esp_http_server.h>
 #include <stdlib.h>
 #include <string.h>
+
+// Deepest nesting cJSON may recurse into on the httpd task stack (STACK_SIZE in http_server.c)
+// with a wide margin: a nesting level costs the parser about 64 bytes of stack, and 50 levels
+// still parse fine on hardware.
+#define JSON_UTILS_MAX_SAFE_NESTING     32
+
+// CJSON_NESTING_LIMIT is set for the whole build in the top-level CMakeLists.txt. Without it
+// cJSON.h falls back to 1000 levels, deep enough to overflow the httpd task stack.
+static_assert(CJSON_NESTING_LIMIT <= JSON_UTILS_MAX_SAFE_NESTING,
+              "CJSON_NESTING_LIMIT must be set build-wide and stay within the httpd task stack");
 
 static const char *TAG = "json_utils";
 
@@ -42,7 +53,8 @@ cJSON *json_utils_receive_json(httpd_req_t *req)
 
     cJSON *req_json = cJSON_Parse(buf);
     if (req_json == NULL) {
-        ESP_LOGE(TAG, "Failed to parse JSON: %.100s", buf);  // Show first 100 chars for debugging
+        // The body may carry a password (POST /auth, POST /settings), so only its size is logged.
+        ESP_LOGE(TAG, "Failed to parse JSON of %d bytes", total_received);
         free(buf);
         return NULL;
     }
@@ -67,6 +79,8 @@ void json_utils_send_response(httpd_req_t *req, cJSON *req_json, cJSON *resp_jso
     }
 
     httpd_resp_set_type(req, "application/json");
+    // Answers carry settings and device state, some of them secret: nothing may keep a copy.
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_sendstr(req, json_str);
 
     free(json_str);

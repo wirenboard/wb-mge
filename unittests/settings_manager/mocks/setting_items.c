@@ -25,10 +25,22 @@ static int          mock_store_count = 0;
 // Fault-injection controls (set by test before calling SUT)
 // -------------------------------------------------------------------
 esp_err_t mock_setting_items_save_error = ESP_OK;     // error to return from save*
+const char *mock_setting_items_save_error_key = NULL; // only this key fails; NULL: every key
+const char *mock_setting_items_ap_pass_source = AP_PASS_SOURCE_EFUSE_STR;   // NULL: read error
 esp_err_t mock_setting_items_validate_error = ESP_OK; // error to return from validate
+const char *mock_setting_items_extra_secret_key = NULL; // a setting marked secret besides the passwords
+// Once this key has been written, reading it back fails: setting_items_read_stored() returns the
+// error, setting_items_read() the default, as the real ones do.
+const char *mock_setting_items_unreadable_after_write_key = NULL;
+static bool unreadable_key_written = false;
 
 // Save-call counter (useful to check how many saves were attempted)
 int mock_setting_items_save_call_count = 0;
+
+// Reads of the login and the password, which POST /settings should not make for a request that
+// carries neither. auth.c reads the password with setting_items_read_stored(), from its own cache on
+// the device, so that one is not counted.
+int mock_setting_items_credential_reads = 0;
 
 // -------------------------------------------------------------------
 // Reset helper — call from setUp()
@@ -38,11 +50,17 @@ void mock_setting_items_reset(void)
     memset(mock_store, 0, sizeof(mock_store));
     mock_store_count = 0;
     mock_setting_items_save_error = ESP_OK;
+    mock_setting_items_save_error_key = NULL;
+    mock_setting_items_ap_pass_source = AP_PASS_SOURCE_EFUSE_STR;
     mock_setting_items_validate_error = ESP_OK;
+    mock_setting_items_extra_secret_key = NULL;
+    mock_setting_items_unreadable_after_write_key = NULL;
     mock_setting_items_save_call_count = 0;
 
     // Pre-populate defaults so type introspection works
     setting_items_set_defaults(false);
+    mock_setting_items_credential_reads = 0;
+    unreadable_key_written = false;
 }
 
 // -------------------------------------------------------------------
@@ -58,8 +76,18 @@ static int find_entry(const char *key)
     return -1;
 }
 
+static bool read_fails(const char *key)
+{
+    return (unreadable_key_written && (strcmp(key, mock_setting_items_unreadable_after_write_key) == 0));
+}
+
 static esp_err_t store_write(const char *key, const char *value)
 {
+    if ((mock_setting_items_unreadable_after_write_key != NULL) &&
+        (strcmp(key, mock_setting_items_unreadable_after_write_key) == 0))
+    {
+        unreadable_key_written = true;
+    }
     int idx = find_entry(key);
     if (idx >= 0) {
         strncpy(mock_store[idx].value, value, MOCK_VAL_LEN - 1);
@@ -92,10 +120,16 @@ static esp_err_t store_read(const char *key, char *value)
 // setting_items API implementation
 // -------------------------------------------------------------------
 
+static bool save_fails(const char *key)
+{
+    return ((mock_setting_items_save_error != ESP_OK) &&
+            ((mock_setting_items_save_error_key == NULL) || (strcmp(key, mock_setting_items_save_error_key) == 0)));
+}
+
 esp_err_t setting_items_save(const char *key, const char *value)
 {
     mock_setting_items_save_call_count++;
-    if (mock_setting_items_save_error != ESP_OK) {
+    if (save_fails(key)) {
         return mock_setting_items_save_error;
     }
     return store_write(key, value);
@@ -104,7 +138,7 @@ esp_err_t setting_items_save(const char *key, const char *value)
 esp_err_t setting_items_save_bool(const char *key, bool value)
 {
     mock_setting_items_save_call_count++;
-    if (mock_setting_items_save_error != ESP_OK) {
+    if (save_fails(key)) {
         return mock_setting_items_save_error;
     }
     return store_write(key, value ? "true" : "false");
@@ -113,7 +147,7 @@ esp_err_t setting_items_save_bool(const char *key, bool value)
 esp_err_t setting_items_save_int(const char *key, int value)
 {
     mock_setting_items_save_call_count++;
-    if (mock_setting_items_save_error != ESP_OK) {
+    if (save_fails(key)) {
         return mock_setting_items_save_error;
     }
     char buf[32];
@@ -121,9 +155,31 @@ esp_err_t setting_items_save_int(const char *key, int value)
     return store_write(key, buf);
 }
 
+esp_err_t setting_items_read_stored(const char *key, char *value)
+{
+    if (read_fails(key)) {
+        value[0] = '\0';
+        return ESP_FAIL;
+    }
+    return store_read(key, value);
+}
+
 esp_err_t setting_items_read(const char *key, char *value)
 {
+    if ((strcmp(key, KEY_LOGIN) == 0) || (strcmp(key, KEY_PASS) == 0)) {
+        mock_setting_items_credential_reads++;
+    }
+    if (read_fails(key)) {
+        strncpy(value, setting_items_get_default_value(key), MOCK_VAL_LEN - 1);
+        value[MOCK_VAL_LEN - 1] = '\0';
+        return ESP_OK;
+    }
     return store_read(key, value);
+}
+
+const char *setting_items_ap_pass_source(void)
+{
+    return mock_setting_items_ap_pass_source;
 }
 
 bool setting_items_read_bool(const char *key)
@@ -165,7 +221,7 @@ typedef struct {
 static const mock_type_entry_t type_table[] = {
     { "hostname",           SETTING_ITEM_TYPE_STRING, "WB-MGE"            },
     { "login",              SETTING_ITEM_TYPE_STRING, "admin"             },
-    { "pass",               SETTING_ITEM_TYPE_STRING, "admin"             },
+    { "pass",               SETTING_ITEM_TYPE_STRING, ""                  },
     { "web_port",           SETTING_ITEM_TYPE_INT,    "80"                },
     { "io_bus",             SETTING_ITEM_TYPE_BOOL,   "true"              },
     { "vout",               SETTING_ITEM_TYPE_BOOL,   "true"              },
@@ -221,6 +277,17 @@ static const mock_type_entry_t type_table[] = {
 };
 
 #define TYPE_TABLE_SIZE (sizeof(type_table) / sizeof(type_table[0]))
+
+bool setting_items_is_secret(const char *key)
+{
+    if (key == NULL) {
+        return false;
+    }
+    if ((mock_setting_items_extra_secret_key != NULL) && (strcmp(key, mock_setting_items_extra_secret_key) == 0)) {
+        return true;
+    }
+    return ((strcmp(key, KEY_PASS) == 0) || (strcmp(key, KEY_AP_PASS) == 0) || (strcmp(key, KEY_STA_PASS) == 0));
+}
 
 setting_item_type_t setting_items_get_type(const char *key)
 {

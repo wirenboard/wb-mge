@@ -2,6 +2,7 @@
 #include "json_utils.h"
 #include "auth.h"
 #include "setting_items.h"
+#include "nv_storage.h"
 #include "sys_info.h"
 #include "array_size.h"
 #include "settings_update.h"
@@ -122,6 +123,10 @@ static esp_err_t cmd_execute(int cmd_code)
         if (setting_items_set_defaults(false) != ESP_OK) {
             result = ESP_FAIL;
         } else {
+            (void)nvs_erase_wifi_driver_config();    // logs a failure itself
+            // The caller's session goes too: after the reset the device has no password, and the
+            // web interface, reloaded, offers to set one.
+            auth_drop_all_sessions();
             settings_update();
             ESP_LOGI(TAG, "All default settings applied successfully");
         }
@@ -164,11 +169,6 @@ static esp_err_t cmd_validate_request(cJSON *request_json, char *cmd_str, size_t
 esp_err_t cmd_post_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "Command POST request received");
-
-    if (!auth_middleware_check(req)) {
-        // Func will send 401 Unauthorized if auth fails
-        return ESP_OK;
-    }
 
     cJSON *request_json = json_utils_receive_json(req);
     if (request_json == NULL) {

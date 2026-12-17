@@ -1,6 +1,6 @@
 #include "cache_multimaster.h"
+#include "http_server_register.h"
 #include "bridge.h"
-#include "auth.h"
 #include "modbus_helpers.h"  /* MODBUS_FC_READ_* — the cache entry type IS the FC */
 
 #ifdef __unittest_env__
@@ -731,10 +731,6 @@ void cache_multimaster_get_stats(cache_multimaster_stats_t *out)
  */
 static esp_err_t cache_status_handler(httpd_req_t *req)
 {
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     int      entries      = 0;
     int      slaves       = 0;
     uint32_t packets      = 0;
@@ -789,6 +785,7 @@ static esp_err_t cache_status_handler(httpd_req_t *req)
              memory_bytes);
 
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");   // live state, as every JSON answer
     httpd_resp_send(req, resp, (ssize_t)strlen(resp));
     return ESP_OK;
 }
@@ -805,10 +802,6 @@ static esp_err_t cache_status_handler(httpd_req_t *req)
  */
 static esp_err_t cache_csv_handler(httpd_req_t *req)
 {
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     /* This check MUST stay ahead of httpd_resp_set_type() and of the first
      * httpd_resp_send_chunk(): once a chunked response has begun, the 200 status
      * line is already on the wire and cannot be turned into a 409.
@@ -940,11 +933,8 @@ static esp_err_t cache_csv_handler(httpd_req_t *req)
  */
 static esp_err_t cache_json_handler(httpd_req_t *req)
 {
-    if (!auth_middleware_check(req)) {
-        return ESP_OK;
-    }
-
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");   // live values, as every JSON answer
 
     if (s_cache_mutex == NULL) {
         const char *empty = "{\"d\":[]}";
@@ -1073,17 +1063,17 @@ esp_err_t cache_multimaster_register_handlers(httpd_handle_t server)
 {
     esp_err_t ret;
 
-    ret = httpd_register_uri_handler(server, &cache_status_uri);
+    ret = http_server_register_uri_handler(server, &cache_status_uri);
     if (ret != ESP_OK) {
         return ret;
     }
 
-    ret = httpd_register_uri_handler(server, &cache_csv_uri);
+    ret = http_server_register_uri_handler(server, &cache_csv_uri);
     if (ret != ESP_OK) {
         return ret;
     }
 
-    return httpd_register_uri_handler(server, &cache_json_uri);
+    return http_server_register_uri_handler(server, &cache_json_uri);
 }
 
 #ifdef __unittest_env__

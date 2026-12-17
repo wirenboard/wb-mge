@@ -25,6 +25,7 @@ AUX_SRC += mocks/serial.c
 AUX_SRC += mocks/cache_multimaster.c
 AUX_SRC += mocks/auth.c
 AUX_SRC += mocks/esp_http_server_mock.c
+AUX_SRC += mocks/esp_timer_mock.c
 
 # Include directories
 INC += mocks

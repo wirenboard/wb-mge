@@ -1,44 +1,99 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import Logo from '@/assets/logo.svg?component';
 import { useAlerts } from '@/common/alert';
 import { changeLang, languages, Locale } from '@/i18n';
 import { documentation } from '@/common/links';
-import type { Auth } from '@/common/types';
+import type { Auth, UpdateSettingsResponse } from '@/common/types';
 import AlertsWrapper from '@/components/AlertsWrapper.vue';
-import { api } from '@/utils/api';
+import { ApiError, api } from '@/utils/api';
 import { useHostname } from '@/common/hostname';
-import { hasSession } from '@/common/session';
+import {
+  LOGIN_MAX_LENGTH,
+  LOGIN_PATTERN,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_PATTERN,
+  isAcceptableNewPassword,
+  isValidLogin,
+} from '@/common/credentials';
+import { dismissPasswordOffer } from '@/common/passwordOffer';
+import { markPasswordSet, markSignedIn, passwordOfferPending } from '@/common/session';
+import { settingsErrorMessage } from '@/common/settings';
 
 const { t, locale } = useI18n();
 const router = useRouter();
 const route = useRoute();
 const { showAlert } = useAlerts();
 const data = reactive({ login: '', pass: '' });
+const newCredentials = reactive({ login: '', pass: '', repeat: '' });
 const isLoading = ref(false);
 const { hostname } = useHostname();
+
+const loginInvalid = computed(() => !!newCredentials.login && !isValidLogin(newCredentials.login));
+const newPasswordEqualsLogin = computed(() => !!newCredentials.login && newCredentials.pass === newCredentials.login);
+const repeatDiffers = computed(() => !!newCredentials.repeat && newCredentials.repeat !== newCredentials.pass);
+const newCredentialsProblem = computed(() => {
+  if (loginInvalid.value) {
+    return t('wrong_username');
+  }
+  if (newPasswordEqualsLogin.value) {
+    return t('error_password_equals_login');
+  }
+  return repeatDiffers.value ? t('passwords_differ') : '';
+});
+const canSaveCredentials = computed(() =>
+  isValidLogin(newCredentials.login)
+  && isAcceptableNewPassword(newCredentials.pass, newCredentials.login)
+  && newCredentials.repeat === newCredentials.pass
+);
 
 const onLangChange = (e: Event) => {
   changeLang((e.target as HTMLSelectElement).value as Locale);
 };
 
+const goToRequestedPage = () => router.push(route.query.redirect ? `/${route.query.redirect}` : '/');
+
 const login = async () => {
   isLoading.value = true;
   try {
-    const { auth } = await api<Auth>('auth', { method: 'POST', json: data });
-    if (auth) {
-      // Mark the session authed before navigating so the post-login guard passes
-      // without issuing another /session probe.
-      hasSession.value = true;
-      await router.push(route.query.redirect ? `/${route.query.redirect}` : '/');
+    const response = await api<Auth>('auth', { method: 'POST', json: data });
+    if (response.auth) {
+      // Before navigating, so that the post-login guard passes without another /session probe.
+      markSignedIn(response.password_set !== false);
+      await goToRequestedPage();
+    } else if (response.retry_after) {
+      showAlert(t('too_many_attempts', { s: response.retry_after }));
     } else {
       showAlert(t('wrong_credentials'));
     }
   } finally {
     isLoading.value = false;
   }
+};
+
+// The device answers with a session cookie: whoever set the first password stays logged in.
+const saveCredentials = async () => {
+  isLoading.value = true;
+  try {
+    await api<UpdateSettingsResponse>('settings', {
+      method: 'POST',
+      json: { login: newCredentials.login, pass: newCredentials.pass },
+    });
+    markPasswordSet();
+    await goToRequestedPage();
+  } catch (err) {
+    showAlert(t(err instanceof ApiError ? settingsErrorMessage(err.deviceError) : 'connection_error'));
+  } finally {
+    isLoading.value = false;
+  }
+};
+
+const declinePasswordOffer = async () => {
+  dismissPasswordOffer();
+  await goToRequestedPage();
 };
 </script>
 
@@ -54,12 +109,67 @@ const login = async () => {
           <a class="chip-id" :href="`http://${hostname}.local`" target="_blank" rel="noopener noreferrer">{{ hostname }}</a>
         </div>
 
-        <div class="login-hero">
+        <div v-if="passwordOfferPending" class="login-hero">
+          <h1>{{ t('offer_heading') }}</h1>
+          <p>{{ t('offer_description') }}</p>
+        </div>
+        <div v-else class="login-hero">
           <h1 v-html="t('heading')"></h1>
           <p>{{ t('description') }}</p>
         </div>
 
-        <form @submit.prevent="login">
+        <form v-if="passwordOfferPending" @submit.prevent="saveCredentials">
+          <div class="login-field">
+            <label for="new-username">{{ t('login') }}</label>
+            <input
+              id="new-username"
+              v-model="newCredentials.login"
+              name="new-username"
+              type="text"
+              autocomplete="username"
+              :maxlength="LOGIN_MAX_LENGTH"
+              :pattern="LOGIN_PATTERN"
+              required
+              autofocus
+            />
+          </div>
+          <div class="login-field">
+            <label for="new-password">{{ t('password') }}</label>
+            <input
+              id="new-password"
+              v-model="newCredentials.pass"
+              name="new-password"
+              type="password"
+              autocomplete="new-password"
+              :minlength="PASSWORD_MIN_LENGTH"
+              :maxlength="PASSWORD_MAX_LENGTH"
+              :pattern="PASSWORD_PATTERN"
+              required
+            />
+          </div>
+          <div class="login-field">
+            <label for="repeat-password">{{ t('repeat_password') }}</label>
+            <input
+              id="repeat-password"
+              v-model="newCredentials.repeat"
+              name="repeat-password"
+              type="password"
+              autocomplete="new-password"
+              :maxlength="PASSWORD_MAX_LENGTH"
+              required
+            />
+          </div>
+          <p class="login-hint">{{ t('new_password_hint') }}</p>
+          <p v-if="newCredentialsProblem" class="login-problem">{{ newCredentialsProblem }}</p>
+          <div class="login-actions">
+            <button type="submit" :disabled="isLoading || !canSaveCredentials">{{ t('save_password') }}</button>
+            <button type="button" class="login-decline" :disabled="isLoading" @click="declinePasswordOffer">
+              {{ t('not_now') }}
+            </button>
+          </div>
+        </form>
+
+        <form v-else @submit.prevent="login">
           <div class="login-field">
             <label for="username">{{ t('login') }}</label>
             <input id="username" v-model="data.login" name="username" type="text" autocomplete="username" autofocus />
@@ -71,15 +181,15 @@ const login = async () => {
           <div class="login-actions">
             <button type="submit" :disabled="isLoading || !data.login || !data.pass">{{ t('sign_in') }}</button>
           </div>
-          <div class="login-links">
-            <a :href="documentation" target="_blank">{{ t('documentation') }}</a>
-            <label class="login-lang-wrapper">
-              <select v-model="locale" class="login-lang" @change="onLangChange">
-                <option v-for="(lang, code) in languages" :key="code" :value="code">{{ lang }}</option>
-              </select>
-            </label>
-          </div>
         </form>
+        <div class="login-links">
+          <a :href="documentation" target="_blank">{{ t('documentation') }}</a>
+          <label class="login-lang-wrapper">
+            <select v-model="locale" class="login-lang" @change="onLangChange">
+              <option v-for="(lang, code) in languages" :key="code" :value="code">{{ lang }}</option>
+            </select>
+          </label>
+        </div>
       </div>
 
       <div class="login-colophon"><a href="https://wirenboard.com" target="_blank" rel="noopener noreferrer">wirenboard.com</a></div>
@@ -232,6 +342,21 @@ const login = async () => {
   border-bottom-color: var(--brand-on-dark);
 }
 
+.login-hint,
+.login-problem {
+  margin: 14px 0 0;
+  font-size: 12.8px; /* +0.8px for Roboto */
+  line-height: 1.5;
+}
+
+.login-hint {
+  color: var(--text-on-dark-muted);
+}
+
+.login-problem {
+  color: color-mix(in oklch, var(--danger-color) 70%, white);
+}
+
 .login-actions {
   margin-top: 26px;
 }
@@ -258,6 +383,19 @@ const login = async () => {
 .login-actions button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.login-actions button.login-decline {
+  margin-top: 10px;
+  border: 1px solid var(--border-sidebar);
+  background: transparent;
+  color: var(--text-on-dark-muted);
+  font-weight: 500;
+}
+
+.login-actions button.login-decline:hover:not(:disabled) {
+  color: #fff;
+  opacity: 1;
 }
 
 .login-links {
@@ -339,6 +477,15 @@ const login = async () => {
     "sign_in": "Login",
     "documentation": "Documentation",
     "wrong_credentials": "Please enter correct login and password",
+    "too_many_attempts": "Too many failed attempts. Try again in {s} s",
+    "offer_heading": "Set a username and password",
+    "offer_description": "Anyone on the network can open the web interface now. Set a username and password to close it.",
+    "repeat_password": "Repeat the password",
+    "new_password_hint": "8 to 31 characters: Latin letters, digits, spaces and special characters. It must differ from the username.",
+    "passwords_differ": "The passwords do not match",
+    "save_password": "Save and continue",
+    "not_now": "Not now",
+    "wrong_username": "Username: Latin letters, digits, hyphens and underscores",
     "description": "Sign in to configure serial ports, inspect live traffic, and manage the register map that the gateway auto-discovers from the bus.",
     "heading": "MGE: Your&nbsp;<em>Swiss Army Knife</em>&nbsp;for Modbus"
   },
@@ -347,6 +494,15 @@ const login = async () => {
     "sign_in": "Войти",
     "documentation": "Документация",
     "wrong_credentials": "Введены неверные логин или пароль",
+    "too_many_attempts": "Слишком много неудачных попыток. Повторите через {s} с",
+    "offer_heading": "Задайте имя пользователя и пароль",
+    "offer_description": "Сейчас веб-интерфейс открыт всем, кто есть в сети. Задайте имя пользователя и пароль, чтобы закрыть доступ.",
+    "repeat_password": "Повторите пароль",
+    "new_password_hint": "От 8 до 31 символа: латиница, цифры, пробел и спецсимволы. Не должен совпадать с именем пользователя.",
+    "passwords_differ": "Пароли не совпадают",
+    "save_password": "Сохранить и продолжить",
+    "not_now": "Не сейчас",
+    "wrong_username": "Имя пользователя: латиница, цифры, дефисы и нижние подчёркивания",
     "description": "Войдите, чтобы настроить последовательные порты, просматривать трафик и управлять картой регистров, автоматически обнаруживаемых шлюзом.",
     "heading": "MGE:&nbsp;<em>швейцарский нож</em>&nbsp;для Modbus"
   },
@@ -355,6 +511,15 @@ const login = async () => {
     "sign_in": "Кіру",
     "documentation": "Құжаттама",
     "wrong_credentials": "Логин немесе құпиясөз қате енгізілді",
+    "too_many_attempts": "Сәтсіз әрекеттер тым көп. {s} с кейін қайталаңыз",
+    "offer_heading": "Пайдаланушы аты мен құпиясөзді орнатыңыз",
+    "offer_description": "Қазір веб-интерфейсті желідегі кез келген адам аша алады. Қолжетімділікті жабу үшін пайдаланушы аты мен құпиясөзді орнатыңыз.",
+    "repeat_password": "Құпиясөзді қайталаңыз",
+    "new_password_hint": "8-ден 31-ге дейін таңба: латын әріптері, сандар, бос орын және арнайы таңбалар. Пайдаланушы атымен сәйкес келмеуі керек.",
+    "passwords_differ": "Құпиясөздер сәйкес келмейді",
+    "save_password": "Сақтау және жалғастыру",
+    "not_now": "Қазір емес",
+    "wrong_username": "Пайдаланушы аты: латын әріптері, сандар, дефис және астыңғы сызықша",
     "description": "Сериялық порттарды конфигурациялау, тікелей трафикті тексеру және шлюз автоматты түрде анықтайтын регистрлер картасын басқару үшін кіріңіз.",
     "heading": "MGE: Modbus үшін сіздің&nbsp;<em>швейцариялық пышағыңыз</em>"
   },
@@ -363,6 +528,15 @@ const login = async () => {
     "sign_in": "Accedi",
     "documentation": "Documentazione",
     "wrong_credentials": "Inserisci login e password corretti",
+    "too_many_attempts": "Troppi tentativi falliti. Riprova tra {s} s",
+    "offer_heading": "Imposta nome utente e password",
+    "offer_description": "Ora chiunque sia in rete può aprire l'interfaccia web. Imposta nome utente e password per chiudere l'accesso.",
+    "repeat_password": "Ripeti la password",
+    "new_password_hint": "Da 8 a 31 caratteri: lettere latine, cifre, spazi e caratteri speciali. Deve essere diversa dal nome utente.",
+    "passwords_differ": "Le password non coincidono",
+    "save_password": "Salva e continua",
+    "not_now": "Non ora",
+    "wrong_username": "Nome utente: lettere latine, cifre, trattini e underscore",
     "description": "Accedi per configurare le porte seriali, ispezionare il traffico in tempo reale e gestire la mappa dei registri rilevati automaticamente dal gateway.",
     "heading": "MGE: Il vostro&nbsp;<em>coltellino svizzero</em>&nbsp;per Modbus"
   },
@@ -371,6 +545,15 @@ const login = async () => {
     "sign_in": "Einloggen",
     "documentation": "Dokumentation",
     "wrong_credentials": "Bitte korrekten Benutzernamen und Passwort eingeben",
+    "too_many_attempts": "Zu viele fehlgeschlagene Versuche. Erneut versuchen in {s} s",
+    "offer_heading": "Benutzername und Passwort festlegen",
+    "offer_description": "Derzeit kann jeder im Netzwerk die Weboberfläche öffnen. Legen Sie Benutzername und Passwort fest, um den Zugang zu schließen.",
+    "repeat_password": "Passwort wiederholen",
+    "new_password_hint": "8 bis 31 Zeichen: lateinische Buchstaben, Ziffern, Leerzeichen und Sonderzeichen. Es muss sich vom Benutzernamen unterscheiden.",
+    "passwords_differ": "Die Passwörter stimmen nicht überein",
+    "save_password": "Speichern und fortfahren",
+    "not_now": "Nicht jetzt",
+    "wrong_username": "Benutzername: lateinische Buchstaben, Ziffern, Bindestriche und Unterstriche",
     "description": "Melden Sie sich an, um serielle Ports zu konfigurieren, den Live-Datenverkehr zu überwachen und die vom Gateway automatisch erkannte Registerkarte zu verwalten.",
     "heading": "MGE: Ihr&nbsp;<em>Schweizer Taschenmesser</em>&nbsp;für Modbus"
   }

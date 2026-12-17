@@ -713,8 +713,9 @@ void test_acceptor_registers_last_client_sock_on_admit(void)
         "the acceptor must register the admitted socket, so the client is reachable "
         "before its receiver task is scheduled");
     /* Admitting a connection must NOT move the generation on. A pair captured before this
-     * admit is still safe: the fd this client got was free only because the socket that held
-     * it had been closed, and every close goes through retire_client_conn(), which bumps. An
+     * admit is still safe: the last registered holder of this fd was closed by
+     * retire_client_conn(), which bumps, and a client turned away before registration was never
+     * captured. An
      * extra bump here would only invalidate the in-flight replies of the OTHER clients
      * sharing this descriptor — visible on the uncapped modbus gateway, where a stranger
      * connecting would cost every master a retry. */
@@ -726,6 +727,168 @@ void test_acceptor_registers_last_client_sock_on_admit(void)
      * never ran: free the args here instead. mock_xTaskCreate_data still holds them —
      * the receiver spawn was the last xTaskCreate call. */
     free(mock_xTaskCreate_data.pvParameters);
+    free(desc);
+}
+
+/* Servers that share a client pool (the gateway ports and the cache server): a server with room
+ * of its own still turns a client away while the pool is full, since every client costs a task
+ * and the device has memory for a limited number of them in all. */
+void test_acceptor_rejects_a_client_while_the_shared_pool_is_full(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_server_pool_t pool = {.max_clients = 2, .clients = 2};
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 4);
+    tcp_server_join_pool(desc, &pool);
+
+    TaskFunction_t acceptor = mock_xTaskCreate_data.pvTaskCode;
+    void *acceptor_args = mock_xTaskCreate_data.pvParameters;
+    mock_xTaskCreate_data.called = 0;
+    acceptor(acceptor_args);
+
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_xTaskCreate_data.called, "no receiver task while the pool is full");
+    TEST_ASSERT_EQUAL_UINT32(0, desc->active_connections);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, pool.clients, "a rejected client takes no place in the pool");
+
+    free(desc);
+}
+
+void test_shared_pool_place_is_taken_on_admit_and_given_back_when_the_client_leaves(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_server_pool_t pool = {.max_clients = 2, .clients = 1};
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 4);
+    tcp_server_join_pool(desc, &pool);
+
+    TaskFunction_t acceptor = mock_xTaskCreate_data.pvTaskCode;
+    void *acceptor_args = mock_xTaskCreate_data.pvParameters;
+    mock_xTaskCreate_data.called = 0;
+    acceptor(acceptor_args);
+
+    TEST_ASSERT_EQUAL(1, mock_xTaskCreate_data.called);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, pool.clients, "an admitted client takes a place in the pool");
+
+    /* The receiver task: the client closes the connection straight away. */
+    mock_recv_return_values[0] = 0;
+    mock_recv_return_count = 1;
+    mock_xTaskCreate_data.pvTaskCode(mock_xTaskCreate_data.pvParameters);
+
+    TEST_ASSERT_EQUAL_UINT32(0, desc->active_connections);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, pool.clients, "a client that left gives its place back");
+
+    free(desc);
+}
+
+/* A client turned away by a limit was never registered, so no reply can be on its way to it: its
+ * close must not move the generation on, or every master already admitted on the port would lose
+ * its in-flight reply each time a client over the limit tries to connect. */
+static void run_acceptor_with_one_rejected_client(void)
+{
+    TaskFunction_t acceptor = mock_xTaskCreate_data.pvTaskCode;
+    void *acceptor_args = mock_xTaskCreate_data.pvParameters;
+    mock_xTaskCreate_data.called = 0;
+    acceptor(acceptor_args);
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_xTaskCreate_data.called, "the client must have been turned away");
+}
+
+void test_client_rejected_by_the_server_limit_leaves_the_generation_alone(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 1);
+    desc->active_connections = 1;
+    desc->last_client_sock = 7;
+
+    run_acceptor_with_one_rejected_client();
+
+    TEST_ASSERT_EQUAL_UINT32(0u, tcp_desc_conn_generation(desc));
+    TEST_ASSERT_GREATER_OR_EQUAL_MESSAGE(1, mock_close_call_count, "the rejected socket must be closed");
+
+    free(desc);
+}
+
+void test_client_rejected_by_the_shared_pool_leaves_the_generation_alone(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_server_pool_t pool = {.max_clients = 2, .clients = 2};
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 4);
+    tcp_server_join_pool(desc, &pool);
+
+    run_acceptor_with_one_rejected_client();
+
+    TEST_ASSERT_EQUAL_UINT32(0u, tcp_desc_conn_generation(desc));
+    TEST_ASSERT_GREATER_OR_EQUAL(1, mock_close_call_count);
+
+    free(desc);
+}
+
+/* A client the acceptor cannot serve after all, for want of memory for its receiver task, gives back
+ * the place it took in the pool: kept, ten such failures would leave the pool full for good and
+ * every gateway port refusing all clients until a reboot. (The other such rollback, for want of
+ * memory for the task arguments, cannot be driven here: tcp_server.c calls the real malloc().) */
+void test_pool_place_is_given_back_when_the_receiver_task_cannot_be_created(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_server_pool_t pool = {.max_clients = 2, .clients = 1};
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 4);
+    tcp_server_join_pool(desc, &pool);
+
+    mock_xTaskCreate_data.should_fail = true;
+    mock_xTaskCreate_data.pvTaskCode(mock_xTaskCreate_data.pvParameters);
+
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, pool.clients, "the place must be given back");
+    TEST_ASSERT_EQUAL_UINT32(0, desc->active_connections);
+
+    free(desc);
+}
+
+/* A client admitted before its server joined the pool took no place there, so its leaving must
+ * not give one back: the count would wrap around and the pool would look full for good. */
+void test_client_admitted_before_the_server_joined_the_pool_gives_nothing_back(void)
+{
+    mock_accept_fd = 10;
+    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
+    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
+
+    tcp_server_pool_t pool = {.max_clients = 2, .clients = 0};
+    tcp_desc_t *desc = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
+    tcp_server_set_max_connections(desc, 4);
+
+    TaskFunction_t acceptor = mock_xTaskCreate_data.pvTaskCode;
+    void *acceptor_args = mock_xTaskCreate_data.pvParameters;
+    acceptor(acceptor_args);
+    tcp_server_join_pool(desc, &pool);
+
+    mock_recv_return_values[0] = 0;
+    mock_recv_return_count = 1;
+    mock_xTaskCreate_data.pvTaskCode(mock_xTaskCreate_data.pvParameters);
+
+    TEST_ASSERT_EQUAL_UINT32(0, pool.clients);
+
     free(desc);
 }
 
@@ -1412,6 +1575,12 @@ int tcp_server_test(void)
     RUN_TEST(test_receiver_registers_last_client_sock_before_first_recv);
     RUN_TEST(test_receiver_registration_survives_silent_client);
     RUN_TEST(test_acceptor_rejection_does_not_touch_last_client_sock);
+    RUN_TEST(test_acceptor_rejects_a_client_while_the_shared_pool_is_full);
+    RUN_TEST(test_shared_pool_place_is_taken_on_admit_and_given_back_when_the_client_leaves);
+    RUN_TEST(test_client_admitted_before_the_server_joined_the_pool_gives_nothing_back);
+    RUN_TEST(test_client_rejected_by_the_server_limit_leaves_the_generation_alone);
+    RUN_TEST(test_client_rejected_by_the_shared_pool_leaves_the_generation_alone);
+    RUN_TEST(test_pool_place_is_given_back_when_the_receiver_task_cannot_be_created);
     RUN_TEST(test_acceptor_registers_last_client_sock_on_admit);
 
     /* Section 7 — connection lock and generation (C2) */

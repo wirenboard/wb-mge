@@ -183,7 +183,7 @@ I (XXXX) http_server: HTTP server started on port: 80
 ## Adding a New Test
 
 1. Add a function to a suitable file, or create a new file with an appropriate numeric prefix (e.g. `11a_test_cache_extra.py`)
-2. Use the `api` fixture — it provides an authenticated `WBMGEAPI` client
+2. Use the `api` fixture - it provides an authenticated `WBMGEAPI` client. A device without a password (the factory state) is first given the suite's one, `WBMGEAPI.DEFAULT_PASSWORD`; `api.execute_command("set_default_settings")` does the same after the reset. A test that changes the login or the password sends the current one in `current_pass`
 3. Execution order is determined by the file's numeric prefix; within a file, by function definition order
 
 ```python

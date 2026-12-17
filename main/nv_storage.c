@@ -9,6 +9,8 @@
 
 static const char *TAG = "nv_storage";
 static const char *NVS_NAMESPACE = "storage";
+// Where the Wi-Fi driver keeps its copy of the settings when it is let store them (nvs_enable).
+static const char *NVS_WIFI_DRIVER_NAMESPACE = "nvs.net80211";
 
 
 esp_err_t nvs_init(void)
@@ -165,4 +167,38 @@ bool nvs_has_key(const char* key)
     nvs_close(nvs_handle);
 
     return (ret == ESP_OK);
+}
+
+esp_err_t nvs_erase_wifi_driver_config(void)
+{
+    nvs_handle_t nvs_handle;
+
+    // Opening for writing would create the namespace, so look first.
+    esp_err_t ret = nvs_open(NVS_WIFI_DRIVER_NAMESPACE, NVS_READONLY, &nvs_handle);
+    if (ret == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK;
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to open the Wi-Fi driver's NVS: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    nvs_close(nvs_handle);
+
+    ret = nvs_open(NVS_WIFI_DRIVER_NAMESPACE, NVS_READWRITE, &nvs_handle);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to open the Wi-Fi driver's NVS for writing: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    ret = nvs_erase_all(nvs_handle);
+    if (ret == ESP_OK) {
+        ret = nvs_commit(nvs_handle);
+    }
+    nvs_close(nvs_handle);
+
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to erase the Wi-Fi driver's NVS: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    ESP_LOGI(TAG, "Wi-Fi driver's copy of the settings erased");
+    return ESP_OK;
 }

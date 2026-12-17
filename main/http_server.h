@@ -16,6 +16,14 @@
 // changes it.
 #define HTTP_RECV_WAIT_TIMEOUT_S 5
 
+// How many clients the web server holds at once; when all are taken, it closes the least recently used
+// one to take a new client. The socket budget for it is checked in main.c.
+#define HTTP_SERVER_MAX_OPEN_SOCKETS 12
+
+// How long a single blocking write to a client socket may wait. The server has one task, so a client
+// that stops reading its reply must not hold it longer than this.
+#define HTTP_SEND_WAIT_TIMEOUT_S 5
+
 // Start the web server on the port configured in NVS (KEY_WEB_PORT).
 esp_err_t http_server_init(void);
 

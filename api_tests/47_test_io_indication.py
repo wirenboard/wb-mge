@@ -607,6 +607,8 @@ def test_factory_reset_long_press(api):
         deadline = time.monotonic() + _REVERT_POLL_MAX_S
         term_after = None
         while time.monotonic() < deadline:
+            # The reset ends every session, but it also leaves the device without a password,
+            # and then every request is let in: the read needs no login.
             resp = api.get_settings()
             assert resp.status_code == 200, f"GET /settings returned {resp.status_code}"
             term_after = resp.json()["rs485_1"]["term"]
@@ -809,6 +811,9 @@ def test_factory_reset_long_press(api):
         # Only the TRANSPORT error is swallowed. A device that is genuinely dead still goes
         # red, via the polling loop and the status-code asserts above, none of which catch.
         try:
+            # The reset has left the device without a password: give it the suite's one back
+            # first, so the tests after this one find the requests without a session refused.
+            api.establish_password()
             restore = api.update_settings(original_settings)
         except requests.exceptions.RequestException as exc:
             print(f"Failed to restore settings after factory reset: {exc!r}")

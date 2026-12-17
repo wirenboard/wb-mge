@@ -2,7 +2,7 @@
 
 /* Minimal stub of esp_http_server.h for the ota_handler unit tests. ota_handler.c needs the request
  * type, the body-receive call with its timeout sentinel, one request-header getter and the two
- * response calls the auth and json_utils mocks funnel through. */
+ * response calls the json_utils mock funnels through. */
 
 #include <stdbool.h>
 #include <stddef.h>

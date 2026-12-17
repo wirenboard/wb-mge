@@ -12,6 +12,8 @@ TESTED_SRC += $(PROJ_DIR)/main/auth.c
 
 # Auxiliary source files used in this test
 AUX_SRC += mocks/*.c
+AUX_SRC += $(PROJ_DIR)/main/login_limiter.c
+AUX_SRC += $(UNITTEST_DIR)/mocks/esp_timer.c
 AUX_SRC += $(UNITTEST_DIR)/mocks/freertos/semphr.c
 AUX_SRC += $(UNITTEST_DIR)/call_sequence.c
 

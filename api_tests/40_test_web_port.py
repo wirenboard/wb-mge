@@ -209,10 +209,9 @@ def _reboot_via(base_url):
 
     Returns None when the reboot fired, otherwise a string describing why it did not.
 
-    Authentication is the whole point of this helper. cmd_post_handler runs
-    auth_middleware_check before it looks at the command (main/cmd_handler.c:168), and that
-    answers a bare 401 with no body when the request carries no valid session_id cookie
-    (main/auth.c:245-267). A plain requests.Session therefore raises nothing, returns a
+    Authentication is the whole point of this helper. The web server checks the session before
+    cmd_post_handler runs (http_server_register_uri_handler() in main/http_server.c), and
+    answers a bare 401 with no body when the request carries no valid session_id cookie. A plain requests.Session therefore raises nothing, returns a
     perfectly ordinary response object, and reboots nothing at all — a silent no-op. The 401
     is only ever observable by looking at resp.status_code, which is why this function checks
     it and hands the description back to the caller instead of discarding the response.

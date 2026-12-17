@@ -511,4 +511,42 @@ describe('useSettings', () => {
         expect(showAlertMock).not.toHaveBeenCalledWith('settings_rejected', expect.anything());
         expect(showAlertMock).not.toHaveBeenCalledWith('data_updated', expect.anything());
     });
+
+    // GET /settings never returns the passwords, so after a password change the saved keys pass and
+    // current_pass come back undefined. A deep clone of undefined throws, which turned every password
+    // change into "saved, but the read-back failed".
+    it('ST-017: a saved key the device never sends back is cleared, not a failed read-back', async () => {
+        const showAlertMock = vi.fn();
+        vi.doMock('@/common/hostname', () => ({ setHostname: vi.fn() }));
+        vi.doMock('@/common/alert', () => ({ useAlerts: () => ({ showAlert: showAlertMock }) }));
+
+        const withoutPasswords = () => {
+            const settings: Record<string, unknown> = makeInitialSettings();
+            delete settings.pass;
+            return settings;
+        };
+        const apiMock = vi.fn().mockImplementation((_url: string, options?: { method?: string }) => {
+            if (options?.method === 'POST') {
+                return Promise.resolve({ success: true });
+            }
+            return Promise.resolve(withoutPasswords());
+        });
+        vi.doMock('@/utils/api', async (importOriginal) => ({
+            ...(await importOriginal<typeof import('@/utils/api')>()),
+            api: apiMock,
+        }));
+
+        const { useSettings } = await import('@/common/settings');
+        const { data, initData, isChanged, updateSettings, refresh } = useSettings();
+
+        await refresh();
+        data.value!.pass = 'operator12';
+        await updateSettings({ login: 'admin', pass: 'operator12', current_pass: 'old-pass-1' } as any);
+
+        expect(showAlertMock).toHaveBeenCalledWith('data_updated', expect.objectContaining({ type: 'success' }));
+        expect(data.value!.pass).toBeUndefined();
+        expect(initData.value!.pass).toBeUndefined();
+        expect((data.value as any).current_pass).toBeUndefined();
+        expect(isChanged(['pass'])).toBe(false);
+    });
 });

@@ -12,7 +12,6 @@ TESTED_SRC += $(PROJ_DIR)/main/info_handlers.c
 
 # Auxiliary source files used in this test
 AUX_SRC += mocks/setting_items.c
-AUX_SRC += mocks/auth.c
 AUX_SRC += mocks/json_utils.c
 AUX_SRC += mocks/port_manager.c
 AUX_SRC += mocks/bridge.c

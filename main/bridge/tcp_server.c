@@ -238,7 +238,34 @@ static int accept_connection(int listen_sock, struct sockaddr_storage* source_ad
 typedef struct {
     tcp_desc_t *desc;
     int client_sock;
+    tcp_server_pool_t *pool;    // the pool the client took a place in, NULL if none
 } receiver_task_args_t;
+
+
+// Takes a place for a new client in the server's pool. False when the pool is full; true when
+// there is no pool.
+static bool pool_take_place(tcp_server_pool_t *pool)
+{
+    if (pool == NULL) {
+        return true;
+    }
+    uint32_t clients = __atomic_load_n(&pool->clients, __ATOMIC_SEQ_CST);
+    do {
+        if (clients >= pool->max_clients) {
+            return false;
+        }
+    } while (!__atomic_compare_exchange_n(&pool->clients, &clients, (clients + 1), false,
+                                          __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
+    return true;
+}
+
+
+static void pool_give_back_place(tcp_server_pool_t *pool)
+{
+    if (pool != NULL) {
+        __atomic_fetch_sub(&pool->clients, 1, __ATOMIC_SEQ_CST);
+    }
+}
 
 
 // Point the descriptor's send target at a client connection, under conn_lock so a producer
@@ -253,10 +280,10 @@ typedef struct {
 // consumer holding a captured (fd, generation) pair can tell "the same connection" from
 // "the same fd number", and only a CLOSE can make an fd number mean a different connection:
 // lwIP hands a number out again only once the socket holding it has been closed, and every
-// client-socket close in this module goes through retire_client_conn(), which bumps. A bump
+// close of a registered client socket goes through retire_client_conn(), which bumps. A bump
 // here would therefore invalidate nothing that the retire does not already invalidate — it
-// would only add false negatives, and on the uncapped gateway (max_connections == 0, many
-// masters sharing one descriptor) those are paid for in real traffic: any stranger merely
+// would only add false negatives, and on the multi-client gateway (several masters sharing
+// one descriptor) those are paid for in real traffic: any stranger merely
 // connecting would drop the in-flight reply of every other master on the port.
 static void register_client_conn(tcp_desc_t *desc, int client_sock)
 {
@@ -269,11 +296,12 @@ static void register_client_conn(tcp_desc_t *desc, int client_sock)
 // Retire one client connection: stop routing to it, invalidate any (fd, generation) pair
 // captured for it, and close the socket — all with conn_lock held.
 //
-// This is the SOLE source of generation bumps, and the sole place a client socket is closed.
-// Those two facts are one invariant: an fd number can only start meaning a different
-// connection after a close, so a bump on every close is exactly what a captured pair needs
+// This is the SOLE source of generation bumps, and the sole place a registered client socket
+// is closed. Those two facts are one invariant: an fd number can only start meaning a different
+// connection after a close, so a bump on every such close is exactly what a captured pair needs
 // to be safe. Any future close() of a client socket added outside this function silently
-// breaks that — route it through here instead.
+// breaks that - route it through here instead. The one exception is a client the acceptor
+// turns away before registering it: see reject_client_conn().
 //
 // close() MUST stay inside the locked region. That is the whole invariant: lwIP hands the
 // freed fd number straight to the next socket (another bridge port, a tcp_client reconnect,
@@ -288,7 +316,7 @@ static void retire_client_conn(tcp_desc_t *desc, int client_sock)
 {
     tcp_desc_conn_lock_acquire(desc, portMAX_DELAY);
     // Only clear when the retiring socket is still the one we would reply to: on an
-    // uncapped server another client may already have taken the slot.
+    // multi-client server another client may already have taken the slot.
     if (desc->last_client_sock == client_sock) {
         desc->last_client_sock = -1;
     }
@@ -298,6 +326,21 @@ static void retire_client_conn(tcp_desc_t *desc, int client_sock)
     // fence, and the mutex already provides the ordering) — see the field comment in
     // tcp_desc.h.
     __atomic_add_fetch(&desc->conn_generation, 1, __ATOMIC_RELAXED);
+    shutdown(client_sock, SHUT_RDWR);
+    close(client_sock);
+    tcp_desc_conn_lock_release(desc);
+}
+
+
+// Close a client the acceptor turns away before registering it: a limit is reached, or there is
+// no memory for its task. Under conn_lock, like every close of a client socket, but WITHOUT a
+// generation bump. No pair can have been captured for this connection: captures are taken from a
+// registered socket. And the socket that held the same fd number before was retired, with a bump,
+// before lwIP could hand the number out again. A bump here would drop the in-flight reply of
+// every master already admitted on the port, each time a client over the limit tries to connect.
+static void reject_client_conn(tcp_desc_t *desc, int client_sock)
+{
+    tcp_desc_conn_lock_acquire(desc, portMAX_DELAY);
     shutdown(client_sock, SHUT_RDWR);
     close(client_sock);
     tcp_desc_conn_lock_release(desc);
@@ -352,7 +395,7 @@ static void log_send_error(tcp_desc_t *desc, int send_errno)
 
 // Runs the recv/dispatch/close lifecycle for one accepted connection.
 // Shared by receiver_task (production) and the unit-test entry point.
-static void run_receiver(tcp_desc_t *desc, int client_sock)
+static void run_receiver(tcp_desc_t *desc, int client_sock, tcp_server_pool_t *pool)
 {
     char rx_buffer[RX_BUFFER_SIZE];
     int len;
@@ -408,11 +451,11 @@ static void run_receiver(tcp_desc_t *desc, int client_sock)
             // server this is a no-op: the acceptor and the entry registration above
             // already point at this socket.
             //
-            // It does NOT give an uncapped server (max_connections == 0) a "last sender
+            // It does NOT give a multi-client server (max_connections > 1) a "last sender
             // wins" field: the acceptor re-registers on every admit, so a client that
             // merely connects overwrites the socket of one that is actively sending.
             // Kept as defensive bookkeeping only — it kicks the field back to a socket
-            // known to be alive and talking. No uncapped consumer reads it today; one
+            // known to be alive and talking. No multi-client consumer reads it today; one
             // that needed a reliable peer identity would have to be given real
             // synchronisation, not this line.
             //
@@ -453,6 +496,7 @@ static void run_receiver(tcp_desc_t *desc, int client_sock)
     // this count reaches zero, and retire_client_conn() dereferences desc — including its
     // mutex — right up to the unlock. Publishing "done" before the descriptor is actually
     // done with is a use-after-free waiting to happen.
+    pool_give_back_place(pool);
     __atomic_fetch_sub(&desc->active_connections, 1, __ATOMIC_SEQ_CST);
 }
 
@@ -464,9 +508,10 @@ static void receiver_task(void *pvParameters)
     receiver_task_args_t *args = (receiver_task_args_t *)pvParameters;
     tcp_desc_t *desc = args->desc;
     int client_sock = args->client_sock;
+    tcp_server_pool_t *pool = args->pool;
     free(args);
 
-    run_receiver(desc, client_sock);
+    run_receiver(desc, client_sock, pool);
 
     vTaskDelete(NULL);
 }
@@ -601,15 +646,22 @@ static void tcp_server_task(void *pvParameters)
         // Enforce the per-server connection cap by rejecting the newcomer and keeping
         // the client already being served. The transparent bridge uses
         // max_connections == 1, so this keeps one master on the serial line instead of
-        // letting a second one in. modbus/cache use max_connections == 0 (no cap), so
-        // this branch never fires for them.
+        // letting a second one in. The Modbus servers take as many as their reassembly
+        // tables hold (MODBUS_TCP_MAX_CLIENTS, CACHE_MODBUS_SERVER_MAX_CLIENTS); together they
+        // are bounded by their pool, below.
         if (desc->max_connections != 0 && desc->active_connections >= desc->max_connections) {
             ESP_LOGI(TAG, "Port %d: connection limit reached, rejecting new client", desc->port);
-            // Retire rather than plain close: this fd was never registered, so nothing can
-            // be sending on it, but routing every client-socket close through one function
-            // keeps "a client fd is only ever closed under conn_lock" an invariant that can
-            // be checked by reading this file rather than by reasoning about each site.
-            retire_client_conn(desc, client_sock);
+            reject_client_conn(desc, client_sock);
+            continue;
+        }
+
+        // A server in a pool also needs a place there: every client costs a task, and the
+        // device has memory for a limited number of them in all. The place goes with the
+        // client, so only a client that took one gives it back.
+        tcp_server_pool_t *pool = desc->pool;
+        if (!pool_take_place(pool)) {
+            ESP_LOGI(TAG, "Port %d: shared client limit reached, rejecting new client", desc->port);
+            reject_client_conn(desc, client_sock);
             continue;
         }
 
@@ -617,11 +669,13 @@ static void tcp_server_task(void *pvParameters)
         receiver_task_args_t *args = malloc(sizeof(receiver_task_args_t));
         if (!args) {
             ESP_LOGE(TAG, "Port %d: failed to allocate receiver_task args, closing connection", desc->port);
-            retire_client_conn(desc, client_sock);
+            reject_client_conn(desc, client_sock);
+            pool_give_back_place(pool);
             continue;
         }
         args->desc = desc;
         args->client_sock = client_sock;
+        args->pool = pool;
 
         // Register the socket BEFORE publishing the connection via active_connections.
         // tcp_server_connected() reports "connected" the moment the counter goes up, and
@@ -635,8 +689,9 @@ static void tcp_server_task(void *pvParameters)
         // clobber the fd of the client currently being served.
         //
         // conn_generation is deliberately NOT moved on here — see register_client_conn().
-        // An admit cannot make an earlier capture unsafe: the fd this client got was free
-        // only because the socket that held it was closed, and that close bumped.
+        // An admit cannot make an earlier capture unsafe: a pair can only have been captured for
+        // a registered client, and the last registered holder of this fd was retired with a bump
+        // (a rejected client in between was never registered, so nothing captured it).
         register_client_conn(desc, client_sock);
 
         __atomic_fetch_add(&desc->active_connections, 1, __ATOMIC_SEQ_CST);
@@ -658,6 +713,7 @@ static void tcp_server_task(void *pvParameters)
             // run_receiver(), the decrement comes after that, because deinit() may free
             // desc the moment the count reaches zero.
             retire_client_conn(desc, client_sock);
+            pool_give_back_place(pool);
             __atomic_fetch_sub(&desc->active_connections, 1, __ATOMIC_SEQ_CST);
         }
     }
@@ -742,6 +798,14 @@ void tcp_server_set_max_connections(tcp_desc_t *desc, uint32_t max_connections)
 {
     if (desc) {
         desc->max_connections = max_connections;
+    }
+}
+
+
+void tcp_server_join_pool(tcp_desc_t *desc, tcp_server_pool_t *pool)
+{
+    if (desc) {
+        desc->pool = pool;
     }
 }
 
@@ -873,9 +937,9 @@ esp_err_t tcp_server_send_to_captured_client(tcp_desc_t *desc, int client_sock,
 
     esp_err_t err;
     int send_errno = 0;
-    // What this compares is DESCRIPTOR-WIDE, and on an uncapped server that is weaker than
+    // What this compares is DESCRIPTOR-WIDE, and on a multi-client server that is weaker than
     // it looks. conn_generation counts retirements on the whole descriptor, not on one
-    // connection, so on the modbus_tcp gateway (max_connections == 0, many simultaneous
+    // connection, so on the modbus_tcp gateway (max_connections > 1, several simultaneous
     // masters on one port) the test does not mean "is this still the same connection?" but
     // "has no connection at all been retired since the capture?".
     //
@@ -969,6 +1033,6 @@ esp_err_t tcp_server_deinit(tcp_desc_t *desc)
  * without requiring full task infrastructure. */
 void tcp_server_run_receiver_for_test(tcp_desc_t *desc, int client_sock)
 {
-    run_receiver(desc, client_sock);
+    run_receiver(desc, client_sock, NULL);
 }
 #endif /* __unittest_env__ */

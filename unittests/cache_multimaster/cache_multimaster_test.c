@@ -2164,6 +2164,10 @@ void test_cache_status_handler_disabled_empty(void)
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_http_resp_send_called,
         "httpd_resp_send must be called exactly once");
 
+    /* Live state, like every JSON answer of the device: a browser must not keep it. */
+    TEST_ASSERT_EQUAL_STRING("Cache-Control", mock_http_resp_set_hdr_last_field);
+    TEST_ASSERT_EQUAL_STRING("no-store", mock_http_resp_set_hdr_last_value);
+
     /* JSON must contain the expected fields */
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(mock_http_resp_buf, "\"enabled\":false"),
         "Response must contain \"enabled\":false");

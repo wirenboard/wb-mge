@@ -284,7 +284,7 @@ graph TD
 ```mermaid
 graph TD
     BQ["🔨 Build for QEMU"] --> qemu-build
-    W["🌐 QEMU web UI at localhost:8080"] --> qemu-web
+    W["🌐 QEMU web UI at localhost:21000"] --> qemu-web
     T["🧪 Run API tests in QEMU"] --> qemu-test
     R["⚡ Run QEMU basic mode"] --> qemu-run
     MC["🔍 QEMU console"] --> qemu-monitor
@@ -386,7 +386,7 @@ make ota-flash OTA_HOST=192.168.1.1 OTA_USER=admin OTA_PASS=admin
 | -------- | ------- | ------- |
 | `OTA_HOST` | `192.168.1.1` | address of the device's web interface |
 | `OTA_USER` | `admin` | web-interface login |
-| `OTA_PASS` | `admin` | web-interface password |
+| `OTA_PASS` | `admin` | web-interface password; a device without one takes any |
 
 The target uploads `release/<RELEASE_FILE_NAME>` and builds nothing itself — run `make` first; its
 `prepare_release` step is what puts the image into `release/`. The directory is hard-coded in the
@@ -574,7 +574,8 @@ Filter tests by name:
 make qemu-test PYTEST_ARGS="-k test_auth"
 ```
 
-Run QEMU with web UI at http://localhost:8080:
+Run QEMU with web UI at http://localhost:21000 (port slot 0; `make qemu-ports` prints the ports
+of the current slot, see `README_QEMU.md`):
 
 ```bash
 make qemu-web
@@ -592,6 +593,118 @@ pkill -9 -f qemu-system-xtensa
 - ESP-IDF tools occupy ~5 GB under `/root/.espressif`. Allocate at least 15 GB of free disk before starting.
 - `make qemu-create-flash-image` depends on `build-idf-project-qemu` and compiles QEMU firmware (incremental) before merging images. If `build/` contains a hardware build, it automatically runs `fullclean` and rebuilds for QEMU.
 
+## Names the Web Interface Answers To
+
+The web server, the HTTP API and the sniffer WebSocket answer only when the device is opened by one
+of its own names:
+
+- any IP address of the device, including one it is reached through over NAT or an SSH tunnel;
+- its hostname and `<hostname>.local`;
+- `localhost`;
+- the names in **Allowed names** on the System page (`allowed_hosts` in `POST /settings`),
+  separated by commas, up to 63 characters in all.
+
+Opened by any other name - a name from the company DNS, a dynamic DNS name of a forwarded port -
+the device answers `421 Misdirected Request` with a short explanation. Open
+it by its IP address and add that name to **Allowed names**.
+
+A request that changes something - any method but `GET`, `HEAD` and `OPTIONS` - and the sniffer
+WebSocket are taken from a browser only from the device's own pages. A page of another site that
+sends one gets `403 Forbidden` (the WebSocket is closed), because the browser names that site in
+the `Origin` header and it is not the host the request is addressed to. The scheme and the ports are
+not compared, so a proxy in front of the device may serve it over HTTPS. Such a proxy has to pass
+the original `Host` on (in nginx `proxy_set_header Host $host;`), and that name has to be in
+**Allowed names**: a proxy that sends the device's address as `Host` gets `403` for every change,
+because the browser's `Origin` names the proxy. Scripts and other clients send no `Origin` and are
+served as before. The frontend dev server drops `Origin` in its proxy.
+
+Every reply forbids showing the web interface in a frame of another page
+(`Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`), so a page of another
+site cannot overlay it to steal clicks. The policy also lets the page load only the device's own
+files and the firmware image from `fw-releases.wirenboard.com`; the browser must not guess another
+type than a reply names (`X-Content-Type-Options: nosniff`) and sends no `Referer` to other sites.
+The errors the web server answers by itself (an unknown address, a method an address does not
+take, a request it cannot parse) carry the same headers.
+
+## Logging In to the Web Interface
+
+From the factory the device has no password: the web interface and the API are open to anyone on
+the network. On the first visit the web interface offers to set a username and a password; "Not
+now" skips it, and the browser remembers that, so the offer comes once per browser. They can also
+be set on the System page at any time. `GET /session` answers `password_set: false` without a
+session, and `POST /auth` lets any login and password in without one, so scripts written for the
+`admin`/`admin` of earlier versions keep working. The request that sets the first password gets a
+session cookie in its answer.
+
+A device updated from an earlier version keeps its password, `admin` included.
+
+A password is 8 to 31 printable ASCII characters and differs from the login, so `admin` cannot be
+set again. A password cannot be removed; only a factory reset of the settings (the Config button
+or the `set_default_settings` command) brings the no-password state back.
+
+Changing the login or the password needs the current password: the System page asks for it, and
+the API takes it in `current_pass` of `POST /settings`. It is not needed while no password is set.
+A wrong or missing current password counts as a failed login, and while the client has to wait, a
+request that carries the login or the password is refused even if it only resends the stored ones.
+
+`GET /settings` returns no passwords: neither that of the web interface nor those of the Wi-Fi
+access point and of the Wi-Fi network the device joins. `wifi.ap_pass_set` and `wifi.sta_pass_set`
+say whether the Wi-Fi ones are set, and `wifi.ap_pass_source` where the access point one comes
+from: `efuse` for the factory password from eFuse, the one on the device label; `mac` for the one
+derived from the MAC address on early devices without it; `user` for any other. A `POST /settings`
+without a password keeps the stored one, so the password fields of the web interface stay empty
+unless the password is to be changed. A settings file downloaded from the web interface carries no
+passwords, and uploading one keeps the passwords set on the device. JSON answers carry
+`Cache-Control: no-store`, so browsers do not keep them.
+
+Password guessing is slowed down for every client address separately: after 5 failed logins in a
+row the next attempt is possible after 1 s, and every further failure doubles the wait, up to 60 s.
+During the wait `POST /auth` refuses even the right password and says in `retry_after` how many
+seconds are left. A successful login clears the count.
+
+A login opens a session: the `session_id` cookie with a random 128-bit id. Up to 10 sessions live at
+once. A session ends a day after the login, on logout, when the login or the password is changed
+(every session except the one that changed them) and on a factory reset of the settings (every
+session). Sessions survive a reboot command and a firmware update, and their day is then counted
+from the restart; they do not survive a power loss. The sniffer
+WebSocket is closed when the session it was opened with ends: at once on a logout or when sessions
+are dropped, within 30 s once its day is over.
+
+## Connection Limits
+
+The web server holds up to 12 connections. When they are all taken, it closes the one used least
+recently to take a new client, so clients that went away without closing, or ones that only hold
+their connection, cannot lock everybody out of the web interface; the sniffer page reconnects its
+WebSocket by itself. A reply that a client does not read is given up after 5 s.
+
+The Modbus TCP gateway takes at most 8 clients on each of its ports (502, 503), and so does the
+cache server (504), but all of them together take at most 10: every client holds a socket and a task with
+about 4.5 KB of RAM, and the device has about 77 KB free. A transparent bridge takes one client.
+A client beyond a limit is disconnected at once; the place is free again once a client leaves.
+With every place taken, a transparent bridge on the other port and 12 idle web connections, the
+web interface still answers and the device keeps about 40 KB free (measured on a device; at 14
+clients it ran out of memory). The sockets cover all of it at once; `main/main.c` checks that
+budget at compile time against `CONFIG_LWIP_MAX_SOCKETS` and `CONFIG_LWIP_MAX_ACTIVE_TCP`.
+
+## Wi-Fi Access Point Password
+
+The factory access point password is 12 characters written into eFuse at production and printed on
+the device label; `GET /settings` reports it as `"ap_pass_source": "efuse"`.
+
+Early devices left the factory with no password in eFuse and use a 10-digit one derived from the MAC
+address instead (`"ap_pass_source": "mac"`). Anyone within Wi-Fi range can work it out from the
+network name, so the Network page warns about it. On such a device set a password of your own on the
+Network page, or turn the access point off.
+
+The factory password can be written into eFuse afterwards only by the production test stand: it
+writes a random password into the empty eFuse block, protects the block from writing and prints a
+new label. eFuse cannot be rewritten, so the stand checks that the block is empty and does it once.
+Do not write the block by hand: a mistake there cannot be undone.
+
+At its start the firmware replaces a password derived from the MAC with the one in eFuse and writes a
+warning to the log; a password set by the user stays. This concerns the devices whose eFuse got the
+password after their first start: their access point now takes the password from the new label.
+
 ## Permanently Disabling Wi-Fi
 
 WB-MGE supports a one-way permanent Wi-Fi disable mode. When activated, the Wi-Fi hardware driver
@@ -601,10 +714,10 @@ in the web UI. This mode cannot be reversed via the API.
 **Activate via API (requires reboot to take effect):**
 
 ```bash
-# Authenticate first
+# Authenticate first (a device without a password needs no login)
 curl -s -c cookies.txt -X POST http://192.168.0.7/auth \
   -H 'Content-Type: application/json' \
-  -d '{"login":"admin","pass":"admin"}'
+  -d '{"login":"<login>","pass":"<password>"}'
 
 # Permanently disable Wi-Fi
 curl -s -b cookies.txt -X POST http://192.168.0.7/settings \

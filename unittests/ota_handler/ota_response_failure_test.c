@@ -1,4 +1,4 @@
-/* Binary 4 of the OTA state-guard suite: the "firmware written, response could not be built" branch.
+/* Binary 3 of the OTA state-guard suite: the "firmware written, response could not be built" branch.
  *
  * The image is valid and the boot partition is already switched when the success response is built,
  * so a failure to allocate that JSON must not swallow the update: the device has to reboot anyway

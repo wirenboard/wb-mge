@@ -1,6 +1,6 @@
 /* json_utils mock for the ota_handler unit tests. Every response the handler sends goes through
- * here, and the error paths deliberately call the same httpd_resp_set_status() the auth mock uses,
- * so a test can tell an authentication answer from a 409 by looking at one place. */
+ * here, and the error paths set their status with httpd_resp_set_status(), so a test reads the
+ * answer the handler gave in one place. */
 
 #include "json_utils.h"
 #include "esp_http_server.h"

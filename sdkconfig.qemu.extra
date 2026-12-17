@@ -4,18 +4,16 @@
 
 CONFIG_HTTPD_WS_SUPPORT=y
 
-# Keep the lwIP socket pool at 20 — the SAME value the production build now ships
-# in sdkconfig.defaults, so QEMU and hardware run one socket budget (see the socket
-# accounting in that file).
+# The lwIP socket budget of sdkconfig.defaults, plus one: the QEMU build also holds the
+# UDP socket of its virtual inputs (main/main.c checks both at compile time).
 #
-# This override cannot be dropped even though the two values now agree: the QEMU
-# build's defaults chain is "sdkconfig.qemu.minimal;sdkconfig.qemu.extra" (see
-# qemu.mk) and does NOT include sdkconfig.defaults, and the auto-generated
-# sdkconfig.qemu.minimal pins CONFIG_LWIP_MAX_SOCKETS=15. Without this line QEMU
-# would silently fall back to 15 and the table-exhaustion test (9 simultaneous
-# Modbus TCP connections on top of httpd, the bridge listen sockets, mDNS and DHCP)
-# would start failing. If you change the value here, change sdkconfig.defaults too.
-CONFIG_LWIP_MAX_SOCKETS=20
+# These overrides cannot be dropped: the QEMU build's defaults chain is
+# "sdkconfig.qemu.minimal;sdkconfig.qemu.extra" (see qemu.mk) and does NOT include
+# sdkconfig.defaults, and the auto-generated sdkconfig.qemu.minimal pins
+# CONFIG_LWIP_MAX_SOCKETS=15 and CONFIG_LWIP_MAX_ACTIVE_TCP=16. If you change the values
+# here, change sdkconfig.defaults too.
+CONFIG_LWIP_MAX_SOCKETS=32
+CONFIG_LWIP_MAX_ACTIVE_TCP=28
 CONFIG_SPIRAM=y
 
 # Use a QEMU-specific partition table with factory + ota_0 + ota_1.

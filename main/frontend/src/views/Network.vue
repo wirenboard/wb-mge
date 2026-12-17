@@ -50,6 +50,15 @@ const securityProtocol: WiFiSecuityProtocol[] = ['open', 'wpa2_psk', 'wpa3_psk']
 // Non-optional accessor used in the template; only rendered when !data.wifi_perm_disable (wifi is present)
 const wifiSettings = computed(() => data.value!.wifi as NonNullable<Settings['wifi']>);
 
+// The device never sends the network key back. The stored one is kept when the field is left
+// empty, for another network or another kind of security too: several networks often share a key.
+const staPassRequired = computed(() => !wifiSettings.value.sta_pass_set);
+
+// Nor the access point key: the stored one is kept unless there is none yet.
+const apPassRequired = computed(() => !wifiSettings.value.ap_pass_set);
+// Early devices without a password in eFuse use one derived from the MAC, which is easy to work out.
+const apPassIsFromMac = computed(() => wifiSettings.value.ap_pass_source === 'mac');
+
 const updateWifiSettings = async () => {
   const val: Partial<Settings['wifi']> = {
     mode: data.value!.wifi!.mode,
@@ -58,14 +67,22 @@ const updateWifiSettings = async () => {
   if (data.value!.wifi!.mode === 'ap') {
     val.ap_ssid = data.value!.wifi!.ap_ssid;
     val.ap_auth = data.value!.wifi!.ap_auth;
-    val.ap_pass = data.value!.wifi!.ap_auth === 'open' ? '' : data.value!.wifi!.ap_pass;
+    if (val.ap_auth === 'open') {
+      val.ap_pass = '';
+    } else if (data.value!.wifi!.ap_pass) {
+      val.ap_pass = data.value!.wifi!.ap_pass;
+    }
     val.ap_ip_static = data.value!.wifi!.ap_ip_static;
     val.ap_mask_static = data.value!.wifi!.ap_mask_static;
     val.ap_gw_static = data.value!.wifi!.ap_gw_static;
   } else if (data.value!.wifi!.mode === 'sta') {
     val.sta_ssid = data.value?.wifi?.sta_ssid;
     val.sta_auth = data.value!.wifi!.sta_auth;
-    val.sta_pass = val.sta_auth === 'open' ? '' : data.value!.wifi!.sta_pass;
+    if (val.sta_auth === 'open') {
+      val.sta_pass = '';
+    } else if (data.value!.wifi!.sta_pass) {
+      val.sta_pass = data.value!.wifi!.sta_pass;
+    }
     val.sta_dhcpc = data.value!.wifi!.sta_dhcpc;
 
     if (!val.sta_dhcpc) {
@@ -193,14 +210,15 @@ const addNetwork = () => {
                     <PasswordInput
                       id="ap_pass"
                       v-model="wifiSettings.ap_pass"
-                      required
-                      :placeholder="t('pass_placeholder')"
+                      :required="apPassRequired"
+                      :placeholder="t(apPassRequired ? 'pass_placeholder' : 'pass_unchanged_placeholder')"
                       pattern="[\x20-\x7E]{8,63}"
                       minlength="8"
                       maxlength="63"
                       name="ap_pass"
                       @input="(ev: Event) => onCustomValidation(ev, t('wrong_pass_pattern'))"
                     />
+                    <div v-if="apPassIsFromMac && !wifiSettings.ap_pass" class="hint">{{ t('ap_pass_mac_hint') }}</div>
                   </div>
                 </template>
 
@@ -278,8 +296,8 @@ const addNetwork = () => {
                     <PasswordInput
                       id="sta_pass"
                       v-model="wifiSettings.sta_pass"
-                      required
-                      :placeholder="t('pass_placeholder')"
+                      :required="staPassRequired"
+                      :placeholder="t(staPassRequired ? 'pass_placeholder' : 'pass_unchanged_placeholder')"
                       pattern="[\x20-\x7E]{8,63}"
                       minlength="8"
                       maxlength="63"
@@ -357,6 +375,7 @@ const addNetwork = () => {
 <i18n>
 {
   "en": {
+    "ap_pass_mac_hint": "The factory password derived from the MAC address is easy to work out. Set a password of your own",
     "title": "Network",
     "crumbs": "Ethernet & Wi-Fi configuration",
 
@@ -378,6 +397,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Enter a string of 8–63 characters: Latin letters, numbers, spaces, and special characters"
   },
   "ru": {
+    "ap_pass_mac_hint": "Заводской пароль вычислен из MAC-адреса, его легко подобрать. Задайте свой пароль",
     "title": "Сеть",
     "crumbs": "Настройка Ethernet и Wi-Fi",
 
@@ -399,6 +419,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Введите строку из 8–63 символов: латиница, цифры, пробелы и спецсимволы"
   },
   "kk": {
+    "ap_pass_mac_hint": "MAC мекенжайынан есептелген зауыттық құпиясөзді табу оңай. Өз құпиясөзіңізді орнатыңыз",
     "title": "Желі",
     "crumbs": "Ethernet және Wi-Fi конфигурациясы",
 
@@ -420,6 +441,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "8–63 таңба енгізіңіз: латын әріптері, сандар, бос орындар және арнайы таңбалар"
   },
   "it": {
+    "ap_pass_mac_hint": "La password di fabbrica ricavata dall'indirizzo MAC è facile da indovinare. Imposta una password tua",
     "title": "Rete",
     "crumbs": "Configurazione Ethernet e Wi-Fi",
 
@@ -441,6 +463,7 @@ const addNetwork = () => {
     "wrong_pass_pattern": "Inserisci una stringa di 8–63 caratteri: lettere latine, numeri, spazi e caratteri speciali"
   },
   "de": {
+    "ap_pass_mac_hint": "Das aus der MAC-Adresse abgeleitete Werkspasswort ist leicht zu erraten. Legen Sie ein eigenes Passwort fest",
     "title": "Netzwerk",
     "crumbs": "Ethernet- und Wi-Fi-Konfiguration",
 

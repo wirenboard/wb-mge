@@ -12,6 +12,7 @@ TESTED_SRC += $(PROJ_DIR)/main/http_server.c
 
 # Auxiliary source files used in this test
 AUX_SRC += mocks/*.c
+AUX_SRC += $(PROJ_DIR)/main/host_check.c
 
 # Include directories
 INC += $(UNITTEST_DIR)

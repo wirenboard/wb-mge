@@ -98,6 +98,14 @@ static inline esp_err_t httpd_resp_set_type(httpd_req_t *req, const char *type)
     return ESP_OK;
 }
 
+static inline esp_err_t httpd_resp_set_hdr(httpd_req_t *req, const char *field, const char *value)
+{
+    (void)req;
+    (void)field;
+    (void)value;
+    return ESP_OK;
+}
+
 /* Tracked in esp_http_server_mock.c: the readiness guard in sniffer_ws_handler()
  * reports its refusal through the status line and the body, so a test has to be able
  * to read both back. */
@@ -107,6 +115,14 @@ esp_err_t httpd_resp_send(httpd_req_t *req, const char *buf, ssize_t buf_len);
 /* Tracked in esp_http_server_mock.c: the sniffer uses it both to reject an
  * unauthenticated upgrade and to evict the previous single-slot WS client. */
 esp_err_t httpd_sess_trigger_close(httpd_handle_t handle, int sockfd);
+
+typedef void (*httpd_work_fn_t)(void *arg);
+
+/* Records the work instead of running it: a test runs mock_httpd_queue_work_fn itself, as the
+ * server task would later. */
+esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *arg);
+extern int mock_httpd_queue_work_called;
+extern httpd_work_fn_t mock_httpd_queue_work_fn;
 
 /* Controllable mock state for httpd_ws_get_fd_info and httpd_ws_send_data.
  * Defined in esp_http_server_mock.c; tests use mock_esp_http_server_reset()

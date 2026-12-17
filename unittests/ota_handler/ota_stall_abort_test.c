@@ -1,4 +1,4 @@
-/* Binary 5 of the OTA suite: an upload whose client went silent is given up on after the stall
+/* Binary 4 of the OTA suite: an upload whose client went silent is given up on after the stall
  * limit, instead of being retried forever.
  *
  * A client that vanishes without closing its socket (laptop suspended, phone left the AP) sends

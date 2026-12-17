@@ -29,6 +29,7 @@ typedef struct {
     const char *default_value;
     setting_validator_t validator;
     setting_item_type_t type;  // Type information for validation and JSON mapping
+    bool secret;               // never in the log, never given back by GET /settings
 } setting_item_t;
 
 // Storage interface - defaults to NVS but can be overridden for testing
@@ -42,8 +43,17 @@ static const setting_storage_iface_t nvs_storage_iface = {
     .erase_key = nvs_erase_str,
 };
 
-static bool password_generated = false;
+// The factory access point passwords, read once: neither changes while the device runs. An empty
+// eFuse one means the eFuse holds no usable password.
+static char efuse_ap_pass[WIFI_PASS_BUFFER_SIZE] = {0};
+static char mac_ap_pass[WIFI_PASS_BUFFER_SIZE] = {0};
+static bool factory_ap_passes_read = false;
 static bool hostname_generated = false;
+
+// Every write to the storage goes through these two, so that the generations miss none of them.
+static esp_err_t storage_write(const char *key, const char *value);
+static esp_err_t storage_erase(const char *key);
+static esp_err_t read_setting_value(const char *key, char *value, bool default_on_error);
 
 // Try to read default WiFi password from eFuse
 static bool read_wifi_pass_from_efuse(char *key_buf)
@@ -89,8 +99,8 @@ static void generate_mac_based_password(char *password_buf, size_t buf_size)
         if (ret >= buf_size) {
             ESP_LOGW(TAG, "Generated password was truncated");
         }
-        ESP_LOGD(TAG, "Generated AP password from MAC: %02X:%02X:%02X:%02X:%02X:%02X -> %s",
-                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], password_buf);
+        ESP_LOGD(TAG, "Generated AP password from MAC: %02X:%02X:%02X:%02X:%02X:%02X",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     } else {
         // Fallback to default if MAC read fails
         strncpy(password_buf, "wirenboard", buf_size - 1);
@@ -99,29 +109,74 @@ static void generate_mac_based_password(char *password_buf, size_t buf_size)
     }
 }
 
+static void read_factory_ap_passes(void)
+{
+    // MAC-based password maximum length is 10, eFuse - 12, so we compare against the larger size
+    static_assert(sizeof(efuse_ap_pass) > WIFI_PASS_EFUSE_MAX_LEN, "buffer is too small for eFuse WiFi password");
+
+    if (factory_ap_passes_read) {
+        return;
+    }
+    if (!read_wifi_pass_from_efuse(efuse_ap_pass)) {
+        efuse_ap_pass[0] = '\0';
+    }
+    generate_mac_based_password(mac_ap_pass, sizeof(mac_ap_pass));
+    factory_ap_passes_read = true;
+}
+
 // Get dynamic default AP password
 // Priority: 1. From eFuse (factory programmed)
 //           2. MAC-based generation (backward compatibility)
 static const char *get_dynamic_ap_pass_default(void)
 {
-    static char generated_password[WIFI_PASS_BUFFER_SIZE] = {0};
-
-    // MAC-based password maximum length is 10, eFuse - 12, so we compare against the larger size
-    static_assert(sizeof(generated_password) > WIFI_PASS_EFUSE_MAX_LEN, "buffer is too small for eFuse WiFi password");
-
-    if (!password_generated) {
-        // Try to read default WiFi password from eFuse first
-        if (read_wifi_pass_from_efuse(generated_password)) {
-            ESP_LOGD(TAG, "Using default WiFi password from eFuse");
-        } else {
-            // Fall back to MAC-based generation for backward compatibility
-            ESP_LOGD(TAG, "Using MAC-based WiFi password (backward compatibility)");
-            generate_mac_based_password(generated_password, WIFI_PASS_BUFFER_SIZE);
-        }
-        password_generated = true;
+    read_factory_ap_passes();
+    if (efuse_ap_pass[0] != '\0') {
+        ESP_LOGD(TAG, "Using default WiFi password from eFuse");
+        return efuse_ap_pass;
     }
+    ESP_LOGD(TAG, "Using MAC-based WiFi password (backward compatibility)");
+    return mac_ap_pass;
+}
 
-    return generated_password;
+// A device started for the first time before its eFuse got the factory password keeps the one derived
+// from the MAC, which anyone near the device can work out from what it broadcasts. Once eFuse has the
+// factory password, it takes that one's place; a password the user set stays.
+static void replace_mac_ap_pass_with_efuse_one(void)
+{
+    read_factory_ap_passes();
+    if (efuse_ap_pass[0] == '\0') {
+        return;
+    }
+    char stored[SETTING_ITEM_MAX_STR_LEN] = {0};
+    if ((storage_iface->read_str(KEY_AP_PASS, stored) != ESP_OK) ||
+        (strncmp(stored, mac_ap_pass, sizeof(stored)) != 0))
+    {
+        return;
+    }
+    if (storage_write(KEY_AP_PASS, efuse_ap_pass) == ESP_OK) {
+        ESP_LOGW(TAG, "The access point password derived from the MAC is replaced by the factory one from eFuse");
+    } else {
+        ESP_LOGE(TAG, "Failed to replace the access point password derived from the MAC");
+    }
+}
+
+// The stored password is compared with the factory ones instead of keeping a record of where it came
+// from: it is right for the devices already in use as well. A password the user set equal to one of
+// them is reported as that one, which it is.
+const char *setting_items_ap_pass_source(void)
+{
+    char stored[SETTING_ITEM_MAX_STR_LEN] = {0};
+    if (setting_items_read(KEY_AP_PASS, stored) != ESP_OK) {
+        return NULL;
+    }
+    read_factory_ap_passes();
+    if ((efuse_ap_pass[0] != '\0') && (strncmp(stored, efuse_ap_pass, sizeof(stored)) == 0)) {
+        return AP_PASS_SOURCE_EFUSE_STR;
+    }
+    if (strncmp(stored, mac_ap_pass, sizeof(stored)) == 0) {
+        return AP_PASS_SOURCE_MAC_STR;
+    }
+    return AP_PASS_SOURCE_USER_STR;
 }
 
 // Generate dynamic hostname from MAC address
@@ -168,80 +223,82 @@ static const char *get_setting_default_value(const setting_item_t *item)
 }
 
 static const setting_item_t setting_items[] = {
-    {KEY_HOSTNAME, BASE_HOSTNAME, validate_hostname, SETTING_ITEM_TYPE_STRING},
-    {KEY_LOGIN, DEFAULT_LOGIN, validate_login, SETTING_ITEM_TYPE_STRING},
-    {KEY_PASS, DEFAULT_PASS, validate_password, SETTING_ITEM_TYPE_STRING},
-    {KEY_WEB_PORT, DEFAULT_WEB_PORT, validate_port, SETTING_ITEM_TYPE_INT},
-    {KEY_IO_BUS_ENABLED, DEFAULT_IO_BUS_ENABLED, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_485_VOUT, DEFAULT_485_VOUT, validate_bool, SETTING_ITEM_TYPE_BOOL},
+    {KEY_HOSTNAME, BASE_HOSTNAME, validate_hostname, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_LOGIN, DEFAULT_LOGIN, validate_login, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_PASS, DEFAULT_PASS, validate_password, SETTING_ITEM_TYPE_STRING, true},
+    {KEY_WEB_PORT, DEFAULT_WEB_PORT, validate_port, SETTING_ITEM_TYPE_INT, false},
+    {KEY_ALLOWED_HOSTS, DEFAULT_ALLOWED_HOSTS, validate_allowed_hosts, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_IO_BUS_ENABLED, DEFAULT_IO_BUS_ENABLED, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_485_VOUT, DEFAULT_485_VOUT, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
 
     // WiFi permanent-disable flag. The settings API cannot clear it back to false
     // (see settings_manager.c), but it is NOT irreversible: a factory reset
     // (setting_items_set_defaults) or an NVS erase resets it to the default below.
-    {KEY_WIFI_PERM_DISABLE, DEFAULT_WIFI_PERM_DISABLE, validate_bool, SETTING_ITEM_TYPE_BOOL},
+    {KEY_WIFI_PERM_DISABLE, DEFAULT_WIFI_PERM_DISABLE, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
 
     // WiFi settings
-    {KEY_WIFI_MODE, DEFAULT_WIFI_MODE, validate_wifi_mode, SETTING_ITEM_TYPE_STRING},
-    {KEY_WIFI_AUTH_AP, DEFAULT_WIFI_AUTH, validate_wifi_auth, SETTING_ITEM_TYPE_STRING},
-    {KEY_WIFI_AUTH_STA, DEFAULT_WIFI_AUTH, validate_wifi_auth, SETTING_ITEM_TYPE_STRING},
-    {KEY_AP_SSID, BASE_HOSTNAME, validate_ssid, SETTING_ITEM_TYPE_STRING},
-    {KEY_AP_PASS, DEFAULT_AP_PASS, validate_wifi_password, SETTING_ITEM_TYPE_STRING},
-    {KEY_AP_IP_STATIC, DEFAULT_AP_IP_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_AP_MASK_STATIC, DEFAULT_AP_MASK_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_AP_GW_STATIC, DEFAULT_AP_GW_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_STA_SSID, DEFAULT_STA_SSID, validate_sta_ssid, SETTING_ITEM_TYPE_STRING},
-    {KEY_STA_PASS, DEFAULT_STA_PASS, validate_wifi_password, SETTING_ITEM_TYPE_STRING},
-    {KEY_STA_DHCPC, DEFAULT_STA_DHCPC, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_STA_IP_STATIC, DEFAULT_STA_IP_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_STA_MASK_STATIC, DEFAULT_STA_MASK_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_STA_GW_STATIC, DEFAULT_STA_GW_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
+    {KEY_WIFI_MODE, DEFAULT_WIFI_MODE, validate_wifi_mode, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_WIFI_AUTH_AP, DEFAULT_WIFI_AUTH, validate_wifi_auth, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_WIFI_AUTH_STA, DEFAULT_WIFI_AUTH, validate_wifi_auth, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_AP_SSID, BASE_HOSTNAME, validate_ssid, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_AP_PASS, DEFAULT_AP_PASS, validate_wifi_password, SETTING_ITEM_TYPE_STRING, true},
+    {KEY_AP_IP_STATIC, DEFAULT_AP_IP_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_AP_MASK_STATIC, DEFAULT_AP_MASK_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_AP_GW_STATIC, DEFAULT_AP_GW_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_STA_SSID, DEFAULT_STA_SSID, validate_sta_ssid, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_STA_PASS, DEFAULT_STA_PASS, validate_wifi_password, SETTING_ITEM_TYPE_STRING, true},
+    {KEY_STA_DHCPC, DEFAULT_STA_DHCPC, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_STA_IP_STATIC, DEFAULT_STA_IP_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_STA_MASK_STATIC, DEFAULT_STA_MASK_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_STA_GW_STATIC, DEFAULT_STA_GW_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
 
     // Ethernet settings
-    {KEY_ETH_IP_STATIC, DEFAULT_ETH_IP_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_ETH_MASK_STATIC, DEFAULT_ETH_MASK_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_ETH_GW_STATIC, DEFAULT_ETH_GW_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_ETH_DHCPC, DEFAULT_ETH_DHCPC, validate_bool, SETTING_ITEM_TYPE_BOOL},
+    {KEY_ETH_IP_STATIC, DEFAULT_ETH_IP_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_ETH_MASK_STATIC, DEFAULT_ETH_MASK_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_ETH_GW_STATIC, DEFAULT_ETH_GW_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_ETH_DHCPC, DEFAULT_ETH_DHCPC, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
 
     // RS485 port 1 settings
-    {KEY_BAUDRATE1, DEFAULT_BAUDRATE, validate_baudrate, SETTING_ITEM_TYPE_INT},
-    {KEY_STOPBITS1, DEFAULT_STOPBITS, validate_stopbits, SETTING_ITEM_TYPE_STRING},
-    {KEY_PARITY1, DEFAULT_PARITY, validate_parity, SETTING_ITEM_TYPE_STRING},
-    {KEY_DATABITS1, DEFAULT_DATABITS, validate_databits, SETTING_ITEM_TYPE_STRING},
-    {KEY_485_TERM_1, DEFAULT_485_TERM, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_485_FAIL_SAFE_1, DEFAULT_485_FAIL_SAFE, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_485_TX_DISABLED_1, DEFAULT_485_TX_DISABLED, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_CACHE_EN_1, DEFAULT_CACHE_EN, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_BRIDGE_MODE1, DEFAULT_BRIDGE_MODE, validate_bridge_mode, SETTING_ITEM_TYPE_STRING},
-    {KEY_BRIDGE_PORT1, DEFAULT_BRIDGE_PORT, validate_port, SETTING_ITEM_TYPE_INT},
-    {KEY_BRIDGE_IP1, DEFAULT_BRIDGE_IP, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_BRIDGE_MB1, DEFAULT_BRIDGE_MB, validate_bool, SETTING_ITEM_TYPE_BOOL},
+    {KEY_BAUDRATE1, DEFAULT_BAUDRATE, validate_baudrate, SETTING_ITEM_TYPE_INT, false},
+    {KEY_STOPBITS1, DEFAULT_STOPBITS, validate_stopbits, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_PARITY1, DEFAULT_PARITY, validate_parity, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_DATABITS1, DEFAULT_DATABITS, validate_databits, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_485_TERM_1, DEFAULT_485_TERM, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_485_FAIL_SAFE_1, DEFAULT_485_FAIL_SAFE, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_485_TX_DISABLED_1, DEFAULT_485_TX_DISABLED, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_CACHE_EN_1, DEFAULT_CACHE_EN, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_BRIDGE_MODE1, DEFAULT_BRIDGE_MODE, validate_bridge_mode, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_BRIDGE_PORT1, DEFAULT_BRIDGE_PORT, validate_port, SETTING_ITEM_TYPE_INT, false},
+    {KEY_BRIDGE_IP1, DEFAULT_BRIDGE_IP, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_BRIDGE_MB1, DEFAULT_BRIDGE_MB, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
 
     // RS485 port 2 settings
-    {KEY_BAUDRATE2, DEFAULT_BAUDRATE, validate_baudrate, SETTING_ITEM_TYPE_INT},
-    {KEY_STOPBITS2, DEFAULT_STOPBITS, validate_stopbits, SETTING_ITEM_TYPE_STRING},
-    {KEY_PARITY2, DEFAULT_PARITY, validate_parity, SETTING_ITEM_TYPE_STRING},
-    {KEY_DATABITS2, DEFAULT_DATABITS, validate_databits, SETTING_ITEM_TYPE_STRING},
-    {KEY_485_TERM_2, DEFAULT_485_TERM, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_485_FAIL_SAFE_2, DEFAULT_485_FAIL_SAFE, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_485_TX_DISABLED_2, DEFAULT_485_TX_DISABLED, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_CACHE_EN_2, DEFAULT_CACHE_EN, validate_bool, SETTING_ITEM_TYPE_BOOL},
-    {KEY_BRIDGE_MODE2, DEFAULT_BRIDGE_MODE, validate_bridge_mode, SETTING_ITEM_TYPE_STRING},
-    {KEY_BRIDGE_PORT2, DEFAULT_BRIDGE_PORT2, validate_port, SETTING_ITEM_TYPE_INT},
-    {KEY_BRIDGE_IP2, DEFAULT_BRIDGE_IP, validate_ip, SETTING_ITEM_TYPE_STRING},
-    {KEY_BRIDGE_MB2, DEFAULT_BRIDGE_MB, validate_bool, SETTING_ITEM_TYPE_BOOL},
+    {KEY_BAUDRATE2, DEFAULT_BAUDRATE, validate_baudrate, SETTING_ITEM_TYPE_INT, false},
+    {KEY_STOPBITS2, DEFAULT_STOPBITS, validate_stopbits, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_PARITY2, DEFAULT_PARITY, validate_parity, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_DATABITS2, DEFAULT_DATABITS, validate_databits, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_485_TERM_2, DEFAULT_485_TERM, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_485_FAIL_SAFE_2, DEFAULT_485_FAIL_SAFE, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_485_TX_DISABLED_2, DEFAULT_485_TX_DISABLED, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_CACHE_EN_2, DEFAULT_CACHE_EN, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
+    {KEY_BRIDGE_MODE2, DEFAULT_BRIDGE_MODE, validate_bridge_mode, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_BRIDGE_PORT2, DEFAULT_BRIDGE_PORT2, validate_port, SETTING_ITEM_TYPE_INT, false},
+    {KEY_BRIDGE_IP2, DEFAULT_BRIDGE_IP, validate_ip, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_BRIDGE_MB2, DEFAULT_BRIDGE_MB, validate_bool, SETTING_ITEM_TYPE_BOOL, false},
 
     // Port manager mode (per-port, mutually exclusive operating mode)
-    {KEY_PORT_MODE1, PORT_MODE_TCP_BRIDGE_STR, validate_port_mode, SETTING_ITEM_TYPE_STRING},
-    {KEY_PORT_MODE2, PORT_MODE_TCP_BRIDGE_STR, validate_port_mode, SETTING_ITEM_TYPE_STRING},
+    {KEY_PORT_MODE1, PORT_MODE_TCP_BRIDGE_STR, validate_port_mode, SETTING_ITEM_TYPE_STRING, false},
+    {KEY_PORT_MODE2, PORT_MODE_TCP_BRIDGE_STR, validate_port_mode, SETTING_ITEM_TYPE_STRING, false},
 
     // Cache Modbus TCP server port and enable/disable flag
-    {KEY_CACHE_MODBUS_PORT,           DEFAULT_CACHE_MODBUS_PORT,           validate_port, SETTING_ITEM_TYPE_INT},
-    {KEY_CACHE_MODBUS_SERVER_ENABLED, DEFAULT_CACHE_MODBUS_SERVER_ENABLED, validate_bool, SETTING_ITEM_TYPE_BOOL},
+    {KEY_CACHE_MODBUS_PORT, DEFAULT_CACHE_MODBUS_PORT, validate_port, SETTING_ITEM_TYPE_INT, false},
+    {KEY_CACHE_MODBUS_SERVER_ENABLED, DEFAULT_CACHE_MODBUS_SERVER_ENABLED, validate_bool, SETTING_ITEM_TYPE_BOOL,
+     false},
     // Cache value timeout: 0 = disabled (always return cached value), 1..65535 = age threshold in seconds
-    {KEY_CACHE_VALUE_TIMEOUT_S,       DEFAULT_CACHE_VALUE_TIMEOUT_S,       validate_timeout, SETTING_ITEM_TYPE_INT},
+    {KEY_CACHE_VALUE_TIMEOUT_S, DEFAULT_CACHE_VALUE_TIMEOUT_S, validate_timeout, SETTING_ITEM_TYPE_INT, false},
 
     // Firmware update channel: read by the web UI to pick a version from the release manifest
-    {KEY_UPDATE_CHANNEL, DEFAULT_UPDATE_CHANNEL, validate_update_channel, SETTING_ITEM_TYPE_STRING},
+    {KEY_UPDATE_CHANNEL, DEFAULT_UPDATE_CHANNEL, validate_update_channel, SETTING_ITEM_TYPE_STRING, false},
 };
 
 static const setting_item_t *find_setting_item(const char *key)
@@ -258,6 +315,44 @@ static const setting_item_t *find_setting_item(const char *key)
     return NULL;
 }
 
+// How many times each setting has been written: see setting_items_generation().
+static uint32_t setting_generations[ARRAY_SIZE(setting_items)];
+
+static void note_setting_written(const char *key)
+{
+    const setting_item_t *item = find_setting_item(key);
+    if (item != NULL) {
+        (void)__atomic_add_fetch(&setting_generations[item - setting_items], 1, __ATOMIC_RELEASE);
+    }
+}
+
+static esp_err_t storage_write(const char *key, const char *value)
+{
+    esp_err_t result = storage_iface->write_str(key, value);
+    if (result == ESP_OK) {
+        note_setting_written(key);
+    }
+    return result;
+}
+
+static esp_err_t storage_erase(const char *key)
+{
+    esp_err_t result = storage_iface->erase_key(key);
+    if (result == ESP_OK) {
+        note_setting_written(key);
+    }
+    return result;
+}
+
+uint32_t setting_items_generation(const char *key)
+{
+    const setting_item_t *item = find_setting_item(key);
+    if (item == NULL) {
+        return 0;
+    }
+    return __atomic_load_n(&setting_generations[item - setting_items], __ATOMIC_ACQUIRE);
+}
+
 esp_err_t setting_items_set_defaults(bool only_uninitialized)
 {
     ESP_LOGI(TAG, "Setting default values for %s settings", only_uninitialized ? "uninitialized" : "all");
@@ -269,9 +364,9 @@ esp_err_t setting_items_set_defaults(bool only_uninitialized)
         if ((only_uninitialized == false) || !storage_iface->has_key(item->key)) {
             const char *default_value = get_setting_default_value(item);
 
-            esp_err_t ret = storage_iface->write_str(item->key, default_value);
+            esp_err_t ret = storage_write(item->key, default_value);
             if (ret == ESP_OK) {
-                ESP_LOGI(TAG, "Set default %s = %s", item->key, default_value);
+                ESP_LOGI(TAG, "Set default %s = %s", item->key, setting_items_value_for_log(item->key, default_value));
             } else {
                 ESP_LOGE(TAG, "Failed to set default for %s: %s", item->key, esp_err_to_name(ret));
                 return ret;
@@ -407,7 +502,7 @@ esp_err_t setting_items_migrate_port_mode(void)
 
         // Best-effort: port_mode is already migrated, so a failed erase only leaves a
         // stale record behind and must not abort the remaining ports.
-        esp_err_t erase_ret = storage_iface->erase_key(bridge_mode_key);
+        esp_err_t erase_ret = storage_erase(bridge_mode_key);
         if (erase_ret != ESP_OK) {
             ESP_LOGW(TAG, "Migration: failed to erase stale legacy %s (%s)",
                      bridge_mode_key, esp_err_to_name(erase_ret));
@@ -419,11 +514,8 @@ esp_err_t setting_items_migrate_port_mode(void)
     return ESP_OK;
 }
 
-esp_err_t setting_items_init(void)
+static esp_err_t init_settings(void)
 {
-    ESP_LOGI(TAG, "Initializing settings with string storage");
-    storage_iface = &nvs_storage_iface;
-
     // Migrate the legacy single-axis bridge_mode into port_mode BEFORE defaults run,
     // otherwise set_defaults would force a previously-off port to "tcp_bridge".
     esp_err_t migrate_ret = setting_items_migrate_port_mode();
@@ -431,21 +523,25 @@ esp_err_t setting_items_init(void)
         ESP_LOGW(TAG, "port_mode migration reported an error: %s", esp_err_to_name(migrate_ret));
     }
 
-    return setting_items_set_defaults(true);
+    esp_err_t ret = setting_items_set_defaults(true);
+    if (ret == ESP_OK) {
+        replace_mac_ap_pass_with_efuse_one();
+    }
+    return ret;
+}
+
+esp_err_t setting_items_init(void)
+{
+    ESP_LOGI(TAG, "Initializing settings with string storage");
+    storage_iface = &nvs_storage_iface;
+    return init_settings();
 }
 
 esp_err_t setting_items_init_with_storage(const setting_storage_iface_t *test_storage_iface)
 {
     ESP_LOGI(TAG, "Initializing settings with custom storage for testing");
     storage_iface = test_storage_iface;
-
-    // Run the same legacy port_mode migration so unit tests exercise it.
-    esp_err_t migrate_ret = setting_items_migrate_port_mode();
-    if (migrate_ret != ESP_OK) {
-        ESP_LOGW(TAG, "port_mode migration reported an error: %s", esp_err_to_name(migrate_ret));
-    }
-
-    return setting_items_set_defaults(true);
+    return init_settings();
 }
 
 esp_err_t setting_items_save(const char *key, const char *value)
@@ -461,14 +557,29 @@ esp_err_t setting_items_save(const char *key, const char *value)
         return validate_ret;
     }
 
-    esp_err_t result = storage_iface->write_str(key, value);
+    esp_err_t result = storage_write(key, value);
     if (result == ESP_OK) {
-        ESP_LOGD(TAG, "Saved setting %s = %s", key, value);
+        ESP_LOGD(TAG, "Saved setting %s = %s", key, setting_items_value_for_log(key, value));
     } else {
         ESP_LOGE(TAG, "Failed to save setting %s: %s", key, esp_err_to_name(result));
     }
 
     return result;
+}
+
+bool setting_items_is_secret(const char *key)
+{
+    const setting_item_t *item = find_setting_item(key);
+    return ((item != NULL) && item->secret);
+}
+
+// The log goes to the UART, which anybody with the device in hand can read.
+const char *setting_items_value_for_log(const char *key, const char *value)
+{
+    if (setting_items_is_secret(key)) {
+        return "[HIDDEN]";
+    }
+    return value;
 }
 
 esp_err_t setting_items_validate(const char *key, const char *value)
@@ -484,38 +595,55 @@ esp_err_t setting_items_validate(const char *key, const char *value)
     }
 
     if (item->validator && !item->validator(value)) {
-        ESP_LOGE(TAG, "Invalid value '%s' for setting '%s'", value, key);
+        ESP_LOGE(TAG, "Invalid value '%s' for setting '%s'", setting_items_value_for_log(key, value), key);
         return ESP_ERR_INVALID_ARG;
     }
 
     return ESP_OK;
 }
 
-esp_err_t setting_items_read(const char *key, char *value)
+// Reads a setting from the storage. One never written reads as its default. A failed read gives
+// the default as well when default_on_error is set (setting_items_read()), otherwise its error,
+// with value empty (setting_items_read_stored()).
+static esp_err_t read_setting_value(const char *key, char *value, bool default_on_error)
 {
-    if (!key || !value || !storage_iface) {
+    if ((key == NULL) || (value == NULL) || (storage_iface == NULL)) {
         return ESP_ERR_INVALID_ARG;
     }
 
     const setting_item_t *item = find_setting_item(key);
-    if (!item) {
+    if (item == NULL) {
         ESP_LOGE(TAG, "Unknown setting key: %s", key);
         return ESP_ERR_NOT_FOUND;
     }
 
     esp_err_t result = storage_iface->read_str(key, value);
-    if (result != ESP_OK) {
-        // Use default value
-        const char *default_value = get_setting_default_value(item);
-
-        strncpy(value, default_value, SETTING_ITEM_MAX_STR_LEN - 1);
-        value[SETTING_ITEM_MAX_STR_LEN - 1] = '\0';
-        ESP_LOGW(TAG, "Reading error. Using default value for %s: %s", key, value);
+    if (result == ESP_OK) {
+        ESP_LOGD(TAG, "Read setting %s = %s", key, setting_items_value_for_log(key, value));
         return ESP_OK;
     }
+    if ((result != ESP_ERR_NVS_NOT_FOUND) && (!default_on_error)) {
+        value[0] = '\0';
+        ESP_LOGE(TAG, "Failed to read %s: %s", key, esp_err_to_name(result));
+        return result;
+    }
 
-    ESP_LOGD(TAG, "Read setting %s = %s", key, value);
+    strncpy(value, get_setting_default_value(item), SETTING_ITEM_MAX_STR_LEN - 1);
+    value[SETTING_ITEM_MAX_STR_LEN - 1] = '\0';
+    if (default_on_error) {
+        ESP_LOGW(TAG, "Reading error. Using default value for %s: %s", key, setting_items_value_for_log(key, value));
+    }
     return ESP_OK;
+}
+
+esp_err_t setting_items_read(const char *key, char *value)
+{
+    return read_setting_value(key, value, true);
+}
+
+esp_err_t setting_items_read_stored(const char *key, char *value)
+{
+    return read_setting_value(key, value, false);
 }
 
 size_t setting_items_get_count(void)
@@ -667,7 +795,7 @@ const char *setting_items_type_to_string(setting_item_type_t type)
 #ifdef __unittest_env__
     void setting_items_reset(void)
     {
-        password_generated = false;
+        factory_ap_passes_read = false;
         hostname_generated = false;
     }
 #endif

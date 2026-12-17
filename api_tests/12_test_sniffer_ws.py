@@ -875,6 +875,39 @@ def test_sniffer_ws_malformed_json_does_not_crash(api):
             assert r.status_code == 200, f"Failed to restore port mode: {r.status_code}"
 
 
+# Nesting depth that overflowed the 6 KB httpd task stack in the recursive JSON parser when the
+# parser was left at its stock limit of 1000 levels. The WS handler parses on the same task.
+DEEP_JSON_NESTING = 100
+
+
+def test_sniffer_ws_deeply_nested_json_does_not_crash(api):
+    """A deeply nested JSON message on the sniffer WebSocket must be dropped, not take the server down."""
+    parsed = urlparse(api.base_url)
+    ws_url = f"ws://{parsed.hostname}:{parsed.port or 80}/sniffer/ws"
+    cookies = "; ".join([f"{k}={v}" for k, v in api.session.cookies.items()])
+
+    ws = websocket.WebSocket()
+    ws.settimeout(60)
+    try:
+        ws.connect(ws_url, cookie=cookies)
+        ws.send("[" * DEEP_JSON_NESTING + "]" * DEEP_JSON_NESTING)
+        # The handler answers nothing to a message it cannot parse; give it time to process it.
+        ws.settimeout(2)
+        try:
+            ws.recv()
+        except websocket.WebSocketTimeoutException:
+            pass
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+
+    response = api.session.get(f"{api.base_url}/hostname", timeout=30)
+    assert response.status_code == 200, f"Server must keep running, GET /hostname returned {response.status_code}"
+    print(f"✓ Server survived a WS message nested {DEEP_JSON_NESTING} levels deep")
+
+
 def test_sniffer_ws_stop_before_start_does_not_crash(api):
     """Sending stop before start must not crash the server; start must work afterwards."""
     original_port_mode = None

@@ -72,7 +72,7 @@ describe('NW-I-001: renders WiFi card when wifi_perm_disable is false', () => {
                 wifi: {
                     mode: 'ap',
                     ap_ssid: 'TestAP',
-                    ap_pass: '',
+                    ap_pass_set: true,
                     ap_auth: 'wpa2_psk',
                     ap_ip_static: '192.168.5.1',
                     ap_mask_static: '255.255.255.0',

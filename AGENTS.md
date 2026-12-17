@@ -187,13 +187,17 @@ pkill -9 -f qemu-system-xtensa
 Verify it actually died:
 ```bash
 pgrep -af qemu-system-xtensa            # must be empty
-ss -tnlp 2>/dev/null | grep 8080        # port must be free
+ss -tnlp 2>/dev/null | grep 21000       # web port of slot 0 must be free
 ```
+
+Host ports are derived from the port slot (`WB_MGE_PORT_SLOT`, default 0) in
+`api_tests/qemu_ports.py`: a block of 16 starting at `21000 + slot * 16`, web UI
+first. `make qemu-ports` prints the ports of the current slot.
 
 ### Killing the wrapper bash script does NOT kill the QEMU child
 
-`pkill -9 -f make qemu-tests` kills the script but the `qemu-system-xtensa` it
-spawned keeps running → it still holds port 8080 → the next QEMU cannot bind
+`pkill -9 -f 'make qemu-test'` kills the script but the `qemu-system-xtensa` it
+spawned keeps running → it still holds the slot's host ports → the next QEMU cannot bind
 (`Could not set up host forwarding rule`) → the next run is garbage. After
 killing any test-runner script, always also explicitly kill its children:
 ```bash
