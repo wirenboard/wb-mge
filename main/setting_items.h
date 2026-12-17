@@ -187,7 +187,11 @@ const char *setting_items_type_to_string(setting_item_type_t type);
 // setting_items_init(). The production test checks with it that a device uses the password from eFuse.
 const char *setting_items_ap_pass_source(void);
 
-// The value to write to the log for this setting: "[HIDDEN]" for a password, the value itself otherwise.
+// Whether the setting holds a secret (a password): its value is never written to the log and never
+// given back by GET /settings.
+bool setting_items_is_secret(const char *key);
+
+// The value to write to the log for this setting: "[HIDDEN]" for a secret, the value itself otherwise.
 const char *setting_items_value_for_log(const char *key, const char *value);
 
 // Moves after every write of this setting to the storage and never on a read; 0 for an unknown key. A

@@ -28,6 +28,7 @@ esp_err_t mock_setting_items_save_error = ESP_OK;     // error to return from sa
 const char *mock_setting_items_save_error_key = NULL; // only this key fails; NULL: every key
 const char *mock_setting_items_ap_pass_source = AP_PASS_SOURCE_EFUSE_STR;   // NULL: read error
 esp_err_t mock_setting_items_validate_error = ESP_OK; // error to return from validate
+const char *mock_setting_items_extra_secret_key = NULL; // a setting marked secret besides the passwords
 
 // Save-call counter (useful to check how many saves were attempted)
 int mock_setting_items_save_call_count = 0;
@@ -48,6 +49,7 @@ void mock_setting_items_reset(void)
     mock_setting_items_save_error_key = NULL;
     mock_setting_items_ap_pass_source = AP_PASS_SOURCE_EFUSE_STR;
     mock_setting_items_validate_error = ESP_OK;
+    mock_setting_items_extra_secret_key = NULL;
     mock_setting_items_save_call_count = 0;
 
     // Pre-populate defaults so type introspection works
@@ -250,6 +252,17 @@ static const mock_type_entry_t type_table[] = {
 };
 
 #define TYPE_TABLE_SIZE (sizeof(type_table) / sizeof(type_table[0]))
+
+bool setting_items_is_secret(const char *key)
+{
+    if (key == NULL) {
+        return false;
+    }
+    if ((mock_setting_items_extra_secret_key != NULL) && (strcmp(key, mock_setting_items_extra_secret_key) == 0)) {
+        return true;
+    }
+    return ((strcmp(key, KEY_PASS) == 0) || (strcmp(key, KEY_AP_PASS) == 0) || (strcmp(key, KEY_STA_PASS) == 0));
+}
 
 setting_item_type_t setting_items_get_type(const char *key)
 {

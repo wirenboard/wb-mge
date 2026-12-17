@@ -29,6 +29,7 @@ typedef struct {
     const char *default_value;
     setting_validator_t validator;
     setting_item_type_t type;  // Type information for validation and JSON mapping
+    bool secret;               // never in the log, never given back by GET /settings
 } setting_item_t;
 
 // Storage interface - defaults to NVS but can be overridden for testing
@@ -223,7 +224,7 @@ static const char *get_setting_default_value(const setting_item_t *item)
 static const setting_item_t setting_items[] = {
     {KEY_HOSTNAME, BASE_HOSTNAME, validate_hostname, SETTING_ITEM_TYPE_STRING},
     {KEY_LOGIN, DEFAULT_LOGIN, validate_login, SETTING_ITEM_TYPE_STRING},
-    {KEY_PASS, DEFAULT_PASS, validate_password, SETTING_ITEM_TYPE_STRING},
+    {KEY_PASS, DEFAULT_PASS, validate_password, SETTING_ITEM_TYPE_STRING, true},
     {KEY_WEB_PORT, DEFAULT_WEB_PORT, validate_port, SETTING_ITEM_TYPE_INT},
     {KEY_ALLOWED_HOSTS, DEFAULT_ALLOWED_HOSTS, validate_allowed_hosts, SETTING_ITEM_TYPE_STRING},
     {KEY_IO_BUS_ENABLED, DEFAULT_IO_BUS_ENABLED, validate_bool, SETTING_ITEM_TYPE_BOOL},
@@ -239,12 +240,12 @@ static const setting_item_t setting_items[] = {
     {KEY_WIFI_AUTH_AP, DEFAULT_WIFI_AUTH, validate_wifi_auth, SETTING_ITEM_TYPE_STRING},
     {KEY_WIFI_AUTH_STA, DEFAULT_WIFI_AUTH, validate_wifi_auth, SETTING_ITEM_TYPE_STRING},
     {KEY_AP_SSID, BASE_HOSTNAME, validate_ssid, SETTING_ITEM_TYPE_STRING},
-    {KEY_AP_PASS, DEFAULT_AP_PASS, validate_wifi_password, SETTING_ITEM_TYPE_STRING},
+    {KEY_AP_PASS, DEFAULT_AP_PASS, validate_wifi_password, SETTING_ITEM_TYPE_STRING, true},
     {KEY_AP_IP_STATIC, DEFAULT_AP_IP_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
     {KEY_AP_MASK_STATIC, DEFAULT_AP_MASK_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
     {KEY_AP_GW_STATIC, DEFAULT_AP_GW_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
     {KEY_STA_SSID, DEFAULT_STA_SSID, validate_sta_ssid, SETTING_ITEM_TYPE_STRING},
-    {KEY_STA_PASS, DEFAULT_STA_PASS, validate_wifi_password, SETTING_ITEM_TYPE_STRING},
+    {KEY_STA_PASS, DEFAULT_STA_PASS, validate_wifi_password, SETTING_ITEM_TYPE_STRING, true},
     {KEY_STA_DHCPC, DEFAULT_STA_DHCPC, validate_bool, SETTING_ITEM_TYPE_BOOL},
     {KEY_STA_IP_STATIC, DEFAULT_STA_IP_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
     {KEY_STA_MASK_STATIC, DEFAULT_STA_MASK_STATIC, validate_ip, SETTING_ITEM_TYPE_STRING},
@@ -564,10 +565,19 @@ esp_err_t setting_items_save(const char *key, const char *value)
     return result;
 }
 
+bool setting_items_is_secret(const char *key)
+{
+    const setting_item_t *item = find_setting_item(key);
+    return ((item != NULL) && item->secret);
+}
+
 // The log goes to the UART, which anybody with the device in hand can read.
 const char *setting_items_value_for_log(const char *key, const char *value)
 {
-    return ((key != NULL) && (strstr(key, "pass") != NULL)) ? "[HIDDEN]" : value;
+    if (setting_items_is_secret(key)) {
+        return "[HIDDEN]";
+    }
+    return value;
 }
 
 esp_err_t setting_items_validate(const char *key, const char *value)

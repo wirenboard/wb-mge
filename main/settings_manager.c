@@ -168,6 +168,11 @@ static bool add_setting_to_json(cJSON *parent, const char *setting_key, const ch
     if (write_only != NULL) {
         return add_write_only_setting_to_json(parent, write_only);
     }
+    // A secret added to the settings without an entry above is left out, not given back.
+    if (setting_items_is_secret(setting_key)) {
+        ESP_LOGE(TAG, "Secret setting %s has no write-only entry, left out", setting_key);
+        return false;
+    }
 
     setting_item_type_t type = setting_items_get_type(setting_key);
 

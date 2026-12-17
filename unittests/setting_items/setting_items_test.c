@@ -1161,6 +1161,27 @@ void test_passwords_are_hidden_in_the_log(void)
     TEST_ASSERT_EQUAL_STRING("WB-MGE-030405", setting_items_value_for_log(KEY_AP_SSID, "WB-MGE-030405"));
 }
 
+// What is secret is said by the settings table, not guessed from the key's name.
+void test_exactly_the_passwords_are_secret(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Secrets: the three passwords and nothing else");
+    LOG_MESSAGE();
+
+    size_t secrets = 0;
+    for (size_t i = 0; i < setting_items_get_count(); i++) {
+        if (setting_items_is_secret(setting_items_get_key_at(i))) {
+            secrets++;
+        }
+    }
+    TEST_ASSERT_EQUAL_size_t(3, secrets);
+    TEST_ASSERT_TRUE(setting_items_is_secret(KEY_PASS));
+    TEST_ASSERT_TRUE(setting_items_is_secret(KEY_AP_PASS));
+    TEST_ASSERT_TRUE(setting_items_is_secret(KEY_STA_PASS));
+    TEST_ASSERT_FALSE(setting_items_is_secret("unknown_key"));
+    TEST_ASSERT_FALSE(setting_items_is_secret(NULL));
+}
+
 // Readers that keep a copy of a setting (the Host check) read it again only when its number moves.
 void test_generation_moves_on_a_write_of_that_setting_only(void)
 {
@@ -1570,6 +1591,7 @@ int main(void)
     RUN_TEST(test_ap_pass_source_follows_the_default_on_a_storage_read_error);
 
     RUN_TEST(test_passwords_are_hidden_in_the_log);
+    RUN_TEST(test_exactly_the_passwords_are_secret);
     RUN_TEST(test_generation_moves_on_a_write_of_that_setting_only);
     RUN_TEST(test_setting_items_validate);
     RUN_TEST(test_setting_items_set_defaults_force);

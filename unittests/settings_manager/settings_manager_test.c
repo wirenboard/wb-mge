@@ -30,6 +30,7 @@ extern char      mock_auth_check_current_password_last[64];
 extern bool      mock_auth_check_current_password_last_was_null;
 extern uint32_t  mock_auth_client_wait_seconds;
 extern int       mock_setting_items_credential_reads;
+extern const char *mock_setting_items_extra_secret_key;
 extern const char *mock_setting_items_save_error_key;
 void             mock_json_utils_set_request(cJSON *request);
 const char      *mock_json_utils_last_response_error(void);
@@ -1711,6 +1712,26 @@ void test_get_settings_never_returns_the_passwords(void)
     cJSON_Delete(resp);
 }
 
+// A secret added to the settings without saying how GET /settings reports it is left out of the
+// answer rather than given back.
+void test_get_settings_leaves_out_a_secret_it_has_no_entry_for(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "GET /settings: an unknown secret is left out");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_STA_SSID, "secret-network"));
+    mock_setting_items_extra_secret_key = KEY_STA_SSID;
+    cJSON *resp = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, settings_build_response_json(&resp));
+
+    TEST_ASSERT_NULL(cJSON_GetObjectItem(cJSON_GetObjectItem(resp, "wifi"), "sta_ssid"));
+    char *text = cJSON_PrintUnformatted(resp);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "secret-network"), "the value must appear nowhere");
+    cJSON_free(text);
+    cJSON_Delete(resp);
+}
+
 void test_get_settings_reports_an_unset_wifi_key(void)
 {
     LOG_MESSAGE();
@@ -1970,6 +1991,7 @@ int main(void)
     RUN_TEST(test_post_other_settings_keep_the_sessions);
 
     RUN_TEST(test_get_settings_never_returns_the_passwords);
+    RUN_TEST(test_get_settings_leaves_out_a_secret_it_has_no_entry_for);
     RUN_TEST(test_get_settings_reports_an_unset_wifi_key);
     RUN_TEST(test_get_settings_reports_an_open_access_point);
     RUN_TEST(test_get_settings_leaves_out_an_unreadable_ap_key_source);
