@@ -28,6 +28,7 @@ extern uint32_t  mock_auth_check_current_password_wait;
 extern int       mock_auth_check_current_password_called;
 extern char      mock_auth_check_current_password_last[64];
 extern bool      mock_auth_check_current_password_last_was_null;
+extern uint32_t  mock_auth_client_wait_seconds;
 void             mock_json_utils_set_request(cJSON *request);
 const char      *mock_json_utils_last_response_error(void);
 int              mock_json_utils_last_response_retry_after(void);
@@ -54,6 +55,7 @@ static void reset_all(void)
     mock_auth_check_current_password_called = 0;
     mock_auth_check_current_password_last[0] = '\0';
     mock_auth_check_current_password_last_was_null = false;
+    mock_auth_client_wait_seconds = 0;
 }
 
 // Build a minimal valid request JSON containing a single top-level string field.
@@ -1798,6 +1800,49 @@ void test_post_credentials_change_while_the_client_waits_says_how_long(void)
     TEST_ASSERT_EQUAL_INT(8, mock_json_utils_last_response_retry_after());
 }
 
+// Resending the stored password needs no current password, but its success would tell a client that
+// has to wait after failed logins that it guessed right.
+void test_post_resending_the_stored_password_while_the_client_waits_is_refused(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The stored password resent during the wait is refused too");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, setting_items_save(KEY_PASS, "operator12"));
+    mock_auth_client_wait_seconds = 8;
+    post_settings("{\"pass\": \"operator12\", \"web_port\": 8080}");
+
+    TEST_ASSERT_EQUAL_INT(0, mock_auth_check_current_password_called);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("80", read_setting(KEY_WEB_PORT), "nothing may be written");
+    TEST_ASSERT_EQUAL_STRING("Too many failed login attempts", mock_json_utils_last_response_error());
+    TEST_ASSERT_EQUAL_INT(8, mock_json_utils_last_response_retry_after());
+}
+
+void test_post_resending_the_stored_login_while_the_client_waits_is_refused(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "The stored login resent during the wait is refused too");
+    LOG_MESSAGE();
+
+    mock_auth_client_wait_seconds = 3;
+    post_settings("{\"login\": \"admin\", \"web_port\": 8080}");
+
+    TEST_ASSERT_EQUAL_STRING("80", read_setting(KEY_WEB_PORT));
+    TEST_ASSERT_EQUAL_INT(3, mock_json_utils_last_response_retry_after());
+}
+
+void test_post_settings_without_credentials_do_not_wait(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Settings without a login or password are not held up by the wait");
+    LOG_MESSAGE();
+
+    mock_auth_client_wait_seconds = 8;
+    post_settings("{\"hostname\": \"my-device\"}");
+
+    TEST_ASSERT_EQUAL_STRING("my-device", read_setting(KEY_HOSTNAME));
+}
+
 void test_post_other_settings_need_no_current_password(void)
 {
     LOG_MESSAGE();
@@ -1900,6 +1945,9 @@ int main(void)
     RUN_TEST(test_post_credentials_change_with_a_wrong_current_password_is_refused);
     RUN_TEST(test_post_credentials_change_while_the_client_waits_says_how_long);
     RUN_TEST(test_post_other_settings_need_no_current_password);
+    RUN_TEST(test_post_resending_the_stored_password_while_the_client_waits_is_refused);
+    RUN_TEST(test_post_resending_the_stored_login_while_the_client_waits_is_refused);
+    RUN_TEST(test_post_settings_without_credentials_do_not_wait);
 
     return UNITY_END();
 }

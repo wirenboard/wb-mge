@@ -48,11 +48,16 @@ typedef enum {
 } auth_current_pass_result_t;
 
 // Checks the current password a request that changes the login or the password has to carry
-// (current_pass may be NULL: not sent). Not needed while no password is set. A wrong password counts
-// as a failed login of the client, and a client that has to wait is refused whatever it sends,
+// (current_pass may be NULL: not sent). Not needed while no password is set. A wrong password, or none,
+// counts as a failed login of the client, and a client that has to wait is refused whatever it sends,
 // *wait_seconds then saying for how long.
 auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const char *current_pass,
                                                        uint32_t *wait_seconds);
+
+// How many seconds the client of the request still has to wait after its failed logins; 0 while no
+// password is set. For a request that only resends the stored login or password: its answer, too,
+// tells whether the value is the stored one.
+uint32_t auth_client_wait_seconds(httpd_req_t *req);
 
 // The session the request comes with, all zero when it carries none: for whoever keeps something
 // open on it (the sniffer WebSocket) and has to learn later whether it has ended.

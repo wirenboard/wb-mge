@@ -484,9 +484,10 @@ paths:
                     description: >-
                       Why the request was refused (success: false). "Current password is wrong": the
                       request changes the login or the password and current_pass is missing or
-                      wrong; a wrong one counts as a failed login of the client. "Too many failed
-                      login attempts": the client has to wait before its next attempt, see
-                      retry_after.
+                      wrong; either counts as a failed login of the client. "Too many failed login
+                      attempts": the client has to wait before its next attempt, see retry_after;
+                      during the wait a request that carries the login or the password is refused
+                      even when it only resends the stored ones.
                   retry_after:
                     type: integer
                     minimum: 1

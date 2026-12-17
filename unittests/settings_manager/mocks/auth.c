@@ -64,6 +64,15 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
     return mock_auth_check_current_password_result;
 }
 
+// What auth_client_wait_seconds() answers.
+uint32_t mock_auth_client_wait_seconds = 0;
+
+uint32_t auth_client_wait_seconds(httpd_req_t *req)
+{
+    (void)req;
+    return mock_auth_client_wait_seconds;
+}
+
 // As the real one: a password is set when the stored one is not empty, and an unreadable one counts
 // as set.
 bool auth_password_is_set(void)

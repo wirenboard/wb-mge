@@ -124,6 +124,7 @@ static esp_err_t add_rs485_settings_to_json(cJSON *parent);
 static bool validate_setting_from_json(cJSON *item, const char *setting_key);
 static bool nvs_str_equals(const char *nvs_key, const char *expected);
 static bool settings_request_changes_credentials(cJSON *request_json);
+static bool settings_request_carries_credentials(cJSON *request_json);
 
 static const write_only_setting_t *find_write_only_setting(const char *setting_key)
 {
@@ -447,6 +448,13 @@ static bool settings_request_changes_credentials(cJSON *request_json)
     cJSON *pass_item = cJSON_GetObjectItem(request_json, "pass");
     return (cJSON_IsString(login_item) && !nvs_str_equals(KEY_LOGIN, login_item->valuestring)) ||
            (cJSON_IsString(pass_item) && !nvs_str_equals(KEY_PASS, pass_item->valuestring));
+}
+
+// True when the request carries a login or a password, the stored ones included.
+static bool settings_request_carries_credentials(cJSON *request_json)
+{
+    return (cJSON_IsString(cJSON_GetObjectItem(request_json, "login")) ||
+            cJSON_IsString(cJSON_GetObjectItem(request_json, "pass")));
 }
 
 // Return parent's child object, or NULL if absent / not an object. parent may be NULL.
@@ -1094,6 +1102,26 @@ esp_err_t settings_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Answers a request that may not touch the login or the password, and frees it.
+static esp_err_t settings_send_credentials_refusal(httpd_req_t *req, cJSON *request_json,
+                                                   auth_current_pass_result_t check, uint32_t wait_seconds)
+{
+    cJSON *refusal = cJSON_CreateObject();
+    if (refusal == NULL) {
+        json_utils_cleanup(request_json, NULL);
+        return json_utils_send_error(req, "Failed to create response");
+    }
+    cJSON_AddBoolToObject(refusal, "success", false);
+    if (check == AUTH_CURRENT_PASS_WAIT) {
+        cJSON_AddStringToObject(refusal, "error", ERROR_TOO_MANY_ATTEMPTS);
+        cJSON_AddNumberToObject(refusal, "retry_after", wait_seconds);
+    } else {
+        cJSON_AddStringToObject(refusal, "error", ERROR_CURRENT_PASS_WRONG);
+    }
+    json_utils_send_response(req, request_json, refusal);
+    return ESP_OK;
+}
+
 esp_err_t settings_post_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "Settings POST request");
@@ -1125,20 +1153,16 @@ esp_err_t settings_post_handler(httpd_req_t *req)
             req, cJSON_IsString(current_pass) ? current_pass->valuestring : NULL, &wait_seconds);
         if (check != AUTH_CURRENT_PASS_OK) {
             ESP_LOGW(TAG, "Credentials change refused: the current password was not confirmed");
-            cJSON *refusal = cJSON_CreateObject();
-            if (refusal == NULL) {
-                json_utils_cleanup(request_json, NULL);
-                return json_utils_send_error(req, "Failed to create response");
-            }
-            cJSON_AddBoolToObject(refusal, "success", false);
-            if (check == AUTH_CURRENT_PASS_WAIT) {
-                cJSON_AddStringToObject(refusal, "error", ERROR_TOO_MANY_ATTEMPTS);
-                cJSON_AddNumberToObject(refusal, "retry_after", wait_seconds);
-            } else {
-                cJSON_AddStringToObject(refusal, "error", ERROR_CURRENT_PASS_WRONG);
-            }
-            json_utils_send_response(req, request_json, refusal);
-            return ESP_OK;
+            return settings_send_credentials_refusal(req, request_json, check, wait_seconds);
+        }
+    } else if (settings_request_carries_credentials(request_json)) {
+        // Resending the stored login or password needs no current password, but its answer tells
+        // whether the value sent is the stored one. Wrong values are counted above, so a client that
+        // has to wait is refused here as well: otherwise it could go on guessing during the wait.
+        uint32_t wait_seconds = auth_client_wait_seconds(req);
+        if (wait_seconds > 0) {
+            ESP_LOGW(TAG, "Settings refused: the client has to wait after failed logins");
+            return settings_send_credentials_refusal(req, request_json, AUTH_CURRENT_PASS_WAIT, wait_seconds);
         }
     }
 

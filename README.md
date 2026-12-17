@@ -641,7 +641,8 @@ or the `set_default_settings` command) brings the no-password state back.
 
 Changing the login or the password needs the current password: the System page asks for it, and
 the API takes it in `current_pass` of `POST /settings`. It is not needed while no password is set.
-A wrong current password counts as a failed login.
+A wrong or missing current password counts as a failed login, and while the client has to wait, a
+request that carries the login or the password is refused even if it only resends the stored ones.
 
 `GET /settings` returns no passwords: neither that of the web interface nor those of the Wi-Fi
 access point and of the Wi-Fi network the device joins. `wifi.ap_pass_set` and `wifi.sta_pass_set`

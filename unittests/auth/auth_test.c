@@ -989,19 +989,40 @@ void test_auth_current_password_must_match(void)
     TEST_ASSERT_EQUAL_MESSAGE(AUTH_CURRENT_PASS_WRONG, check_current(NULL, &wait), "not sent is not confirmed");
 }
 
-void test_auth_missing_current_password_is_not_counted_as_a_guess(void)
+// A change of the credentials refused for want of the current password tells its client that the
+// login or password it carries is not the stored one: without the count a session could guess the
+// password that way at full speed.
+void test_auth_missing_current_password_counts_as_a_guess(void)
 {
     LOG_MESSAGE();
-    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - forgetting the field does not lock the client");
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - a change without the current password is a guess");
     LOG_MESSAGE();
 
     TEST_ASSERT_EQUAL(ESP_OK, auth_init());
     uint32_t wait = 0;
-    for (int i = 0; i < (LOGIN_LIMITER_FREE_ATTEMPTS * 2); i++) {
+    for (int i = 0; i < LOGIN_LIMITER_FREE_ATTEMPTS; i++) {
         TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_WRONG, check_current(NULL, &wait));
     }
 
-    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_OK, check_current("wirenboard", &wait));
+    TEST_ASSERT_EQUAL(AUTH_CURRENT_PASS_WAIT, check_current("wirenboard", &wait));
+    TEST_ASSERT_EQUAL_UINT32(LOGIN_LIMITER_FIRST_LOCK_MS / 1000, wait);
+}
+
+void test_auth_client_wait_follows_the_failed_logins(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test auth - the wait of a client after failed logins");
+    LOG_MESSAGE();
+
+    TEST_ASSERT_EQUAL(ESP_OK, auth_init());
+    TEST_ASSERT_EQUAL_UINT32(0, auth_client_wait_seconds(&req));
+    for (int i = 0; i < LOGIN_LIMITER_FREE_ATTEMPTS; i++) {
+        fail_login();
+    }
+    TEST_ASSERT_EQUAL_UINT32(LOGIN_LIMITER_FIRST_LOCK_MS / 1000, auth_client_wait_seconds(&req));
+
+    mock_setting_items_set_pass("");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, auth_client_wait_seconds(&req), "without a password nobody waits");
 }
 
 void test_auth_wrong_current_passwords_share_the_login_count(void)
@@ -1102,7 +1123,8 @@ int main(void)
     RUN_TEST(test_auth_current_password_is_not_needed_without_a_password);
     RUN_TEST(test_auth_admin_is_an_ordinary_password_now);
     RUN_TEST(test_auth_current_password_must_match);
-    RUN_TEST(test_auth_missing_current_password_is_not_counted_as_a_guess);
+    RUN_TEST(test_auth_missing_current_password_counts_as_a_guess);
+    RUN_TEST(test_auth_client_wait_follows_the_failed_logins);
     RUN_TEST(test_auth_wrong_current_passwords_share_the_login_count);
     RUN_TEST(test_auth_password_read_failure_lets_no_empty_password_in);
 

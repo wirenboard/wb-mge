@@ -562,7 +562,10 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
     if (*wait_seconds > 0) {
         result = AUTH_CURRENT_PASS_WAIT;
     } else if (current_pass == NULL) {
-        result = AUTH_CURRENT_PASS_WRONG;     // not sent: not a guess, so not counted
+        // Not sent, but the request changes the credentials, and being refused tells its client that
+        // the login or password it carries is not the stored one: a guess, counted as one.
+        login_limiter_record_failure(client, auth_now_ms());
+        result = AUTH_CURRENT_PASS_WRONG;
     } else if (have_pass && (strncmp(current_pass, pass, SETTING_ITEM_MAX_STR_LEN) == 0)) {
         login_limiter_record_success(client);
         result = AUTH_CURRENT_PASS_OK;
@@ -572,6 +575,21 @@ auth_current_pass_result_t auth_check_current_password(httpd_req_t *req, const c
     }
     session_unlock();
     return result;
+}
+
+uint32_t auth_client_wait_seconds(httpd_req_t *req)
+{
+    if (!auth_password_is_set()) {
+        return 0;
+    }
+
+    uint8_t client[HTTP_PEER_ADDR_LEN] = {0};
+    (void)http_peer_get_addr(req, client);
+
+    session_lock();
+    uint32_t wait_seconds = login_limiter_wait_seconds(client, auth_now_ms());
+    session_unlock();
+    return wait_seconds;
 }
 
 bool auth_open_session(httpd_req_t *req, char *cookie_header)
