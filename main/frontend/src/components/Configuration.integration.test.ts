@@ -62,9 +62,12 @@ const loadFile = async (wrapper: Awaited<ReturnType<typeof mountConfiguration>>,
   const input = wrapper.find('input[type="file"]');
   const file = new File([JSON.stringify(content)], 'settings.json', { type: 'application/json' });
   Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
+  // Calls left by an earlier load in the same test must not end the wait before this file is read.
+  const callsBefore = updateSettingsMock.mock.calls.length;
   await input.trigger('change');
   await vi.waitFor(() => {
-    expect(updateSettingsMock.mock.calls.length + wrapper.findAll('#import-current-password').length).toBeGreaterThan(0);
+    const newCalls = updateSettingsMock.mock.calls.length - callsBefore;
+    expect(newCalls + wrapper.findAll('#import-current-password').length).toBeGreaterThan(0);
   });
   await flushPromises();
 };
