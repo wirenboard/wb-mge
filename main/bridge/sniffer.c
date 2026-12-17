@@ -1265,14 +1265,8 @@ esp_err_t sniffer_init(void)
         }
     }
 
-    BaseType_t res = xTaskCreate(sniffer_ws_task, "sniffer_ws",
-        SNIFFER_WS_TASK_STACK, NULL, SNIFFER_WS_TASK_PRIO, NULL);
-    if (res != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create sniffer WS task");
-        sniffer_init_cleanup();
-        return ESP_FAIL;
-    }
-
+    // Before the WS task: the cleanup deletes the queue that task waits on, so every step that can
+    // fail has to come before the task exists.
     const esp_timer_create_args_t session_check_args = {
         .callback        = session_check_timer_cb,
         .dispatch_method = ESP_TIMER_TASK,
@@ -1284,6 +1278,14 @@ esp_err_t sniffer_init(void)
         ESP_LOGE(TAG, "Failed to start the session check");
         sniffer_init_cleanup();
         return ESP_ERR_NO_MEM;
+    }
+
+    BaseType_t res = xTaskCreate(sniffer_ws_task, "sniffer_ws",
+        SNIFFER_WS_TASK_STACK, NULL, SNIFFER_WS_TASK_PRIO, NULL);
+    if (res != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create sniffer WS task");
+        sniffer_init_cleanup();
+        return ESP_FAIL;
     }
 
     auth_set_sessions_dropped_hook(sniffer_close_client_of_ended_session);
