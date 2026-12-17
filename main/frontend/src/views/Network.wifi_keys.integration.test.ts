@@ -1,5 +1,6 @@
 /**
- * Integration tests for Network.vue - the Wi-Fi network key the device never sends back.
+ * Integration tests for Network.vue - the Wi-Fi keys the device never sends back: that of the
+ * network it joins and that of its own access point.
  *
  * NW-I-010 - with a key stored for the same network the field is empty, optional and says the key
  *            is set; saving leaves sta_pass out of the request, so the stored key is kept.
@@ -8,6 +9,13 @@
  * NW-I-013 - an open network sends an empty key.
  * NW-I-019 - another network or another kind of security keeps the stored key, as before the key
  *            stopped coming back: the field stays optional and saving leaves sta_pass out.
+ * NW-I-014 - with an access point key stored the field is empty and optional; saving leaves ap_pass
+ *            out of the request, so the stored key is kept.
+ * NW-I-015 - a typed access point key is sent.
+ * NW-I-016 - no access point key stored (the access point was open) makes the field required.
+ * NW-I-017 - the access point key derived from the MAC is warned about until another one is typed;
+ *            the eFuse key and a key of the user's are not.
+ * NW-I-018 - an open access point sends an empty key.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -47,6 +55,7 @@ vi.mock('@unhead/vue', () => ({
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages, missingWarn: false, fallbackWarn: false });
 
+// The Wi-Fi settings as GET /settings gives them; mode decides which of the two cards is shown.
 const makeWifi = (overrides: Record<string, unknown> = {}) => ({
   mode: 'sta',
   ap_ssid: 'TestAP',
@@ -105,14 +114,20 @@ const mountNetwork = async (stored: ReturnType<typeof makeWifi>) => {
   return wrapper;
 };
 
-const staPass = (wrapper: Awaited<ReturnType<typeof mountNetwork>>) =>
-  wrapper.find('#sta_pass').element as HTMLInputElement;
+type NetworkWrapper = Awaited<ReturnType<typeof mountNetwork>>;
 
-const saveWifi = async (wrapper: Awaited<ReturnType<typeof mountNetwork>>) => {
-  await wrapper.find('#sta_pass').element.closest('form')!.dispatchEvent(new Event('submit'));
+const staPass = (wrapper: NetworkWrapper) => wrapper.find('#sta_pass').element as HTMLInputElement;
+const apPass = (wrapper: NetworkWrapper) => wrapper.find('#ap_pass').element as HTMLInputElement;
+
+// Submits the form of the given field and returns the wifi part of the request it sent.
+const saveWifi = async (wrapper: NetworkWrapper, field = '#sta_pass') => {
+  await wrapper.find(field).element.closest('form')!.dispatchEvent(new Event('submit'));
   await flushPromises();
   return updateSettingsMock.mock.calls.at(-1)![0].wifi;
 };
+
+const makeApWifi = (overrides: Record<string, unknown> = {}) => makeWifi({ mode: 'ap', ...overrides });
+const saveApWifi = (wrapper: NetworkWrapper) => saveWifi(wrapper, '#ap_auth');
 
 describe('Network.vue - the Wi-Fi network key', () => {
   beforeEach(() => {
@@ -175,6 +190,71 @@ describe('Network.vue - the Wi-Fi network key', () => {
     wrapper.find('#sta_auth').element.closest('form')!.dispatchEvent(new Event('submit'));
     await flushPromises();
     expect(updateSettingsMock.mock.calls.at(-1)![0].wifi.sta_pass).toBe('');
+
+    wrapper.unmount();
+  });
+});
+
+const MAC_HINT = 'The factory password derived from the MAC address is easy to work out';
+
+describe('Network.vue - the access point key', () => {
+  beforeEach(() => {
+    updateSettingsMock.mockReset();
+  });
+
+  it('NW-I-014: a stored key is kept when the field is left empty', async () => {
+    const wrapper = await mountNetwork(makeApWifi());
+
+    expect(apPass(wrapper).value).toBe('');
+    expect(apPass(wrapper).required).toBe(false);
+    expect(apPass(wrapper).placeholder).toBe('Type to change');
+
+    const sent = await saveApWifi(wrapper);
+    expect(sent.ap_ssid).toBe('TestAP');
+    expect(sent).not.toHaveProperty('ap_pass');
+
+    wrapper.unmount();
+  });
+
+  it('NW-I-015: a typed key is sent', async () => {
+    const wrapper = await mountNetwork(makeApWifi());
+
+    await wrapper.find('#ap_pass').setValue('new-ap-key');
+    const sent = await saveApWifi(wrapper);
+    expect(sent.ap_pass).toBe('new-ap-key');
+
+    wrapper.unmount();
+  });
+
+  it('NW-I-016: no stored key makes the key required', async () => {
+    const wrapper = await mountNetwork(makeApWifi({ ap_pass_set: false, ap_pass_source: 'user' }));
+
+    expect(apPass(wrapper).required).toBe(true);
+    expect(apPass(wrapper).placeholder).toBe('Enter password');
+
+    wrapper.unmount();
+  });
+
+  it('NW-I-017: the key derived from the MAC is warned about', async () => {
+    const wrapper = await mountNetwork(makeApWifi({ ap_pass_source: 'mac' }));
+    expect(wrapper.text()).toContain(MAC_HINT);
+
+    await wrapper.find('#ap_pass').setValue('new-ap-key');
+    expect(wrapper.text()).not.toContain(MAC_HINT);
+    wrapper.unmount();
+
+    for (const source of ['efuse', 'user']) {
+      const other = await mountNetwork(makeApWifi({ ap_pass_source: source }));
+      expect(other.text()).not.toContain(MAC_HINT);
+      other.unmount();
+    }
+  });
+
+  it('NW-I-018: an open access point sends an empty key', async () => {
+    const wrapper = await mountNetwork(makeApWifi({ ap_auth: 'open' }));
+
+    const sent = await saveApWifi(wrapper);
+    expect(sent.ap_pass).toBe('');
 
     wrapper.unmount();
   });
