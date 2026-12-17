@@ -45,6 +45,8 @@
  * SYS-I-021 - a refused credentials change keeps the typed current password for another try.
  * SYS-I-022 - a first password the device took but could not read back counts as set; a refused
  *              one does not.
+ * SYS-I-023 - a page opened by the old name moves to the new one after a rename; one opened by an
+ *              IP address stays, and so does any page when the rename was refused.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -730,6 +732,37 @@ describe('System.vue - allowed names', () => {
     await form.dispatchEvent(new Event('submit'));
     await flushPromises();
     expect(passwordSet.value).toBe(true);
+
+    wrapper.unmount();
+  });
+
+  it('SYS-I-023: a page opened by the old name follows the rename, others stay', async () => {
+    stubManifest(manifest);
+    const assign = vi.fn();
+    const stubLocation = (href: string) => {
+      const url = new URL(href);
+      vi.stubGlobal('location', { href, hostname: url.hostname, assign, reload: vi.fn() });
+    };
+    const wrapper = await mountSystem();
+    const form = wrapper.find('#hostname').element.closest('form')!;
+    await wrapper.find('#hostname').setValue('mge-hall');
+
+    stubLocation('http://wb-mge.local/system');
+    await form.dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(assign).toHaveBeenCalledWith('http://mge-hall.local/system');
+
+    assign.mockClear();
+    stubLocation('http://192.168.0.7/system');
+    await form.dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(assign).not.toHaveBeenCalled();
+
+    stubLocation('http://wb-mge.local/system');
+    updateSettingsMock.mockRejectedValueOnce(new Error('Invalid hostname'));
+    await form.dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(assign).not.toHaveBeenCalled();
 
     wrapper.unmount();
   });

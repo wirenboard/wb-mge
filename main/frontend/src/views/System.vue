@@ -21,6 +21,7 @@ import PasswordInput from '@/components/PasswordInput.vue';
 import FileUpload from '@/components/FileUpload.vue';
 import Layout from '@/components/Layout.vue';
 import { api } from '@/utils/api';
+import { addressAfterRename } from '@/utils/deviceAddress';
 import { onCustomValidation } from '@/utils/validation';
 
 // Names as the firmware's validate_allowed_hosts() accepts them: DNS names of letters, digits and
@@ -242,6 +243,26 @@ const changesCredentials = computed(() => isChanged(['login']) || newPasswordEnt
 const needsCurrentPassword = computed(() => changesCredentials.value && passwordSet.value);
 const currentPassword = ref('');
 
+// The device answers only to its current names: a page opened by the old one would have every next
+// request refused with 421, so it moves to the new name. The session cookie stays with the old name,
+// so a device with a password asks for the login again there.
+const updateDeviceName = async () => {
+  const target = addressAfterRename(location.href, savedSettings.value?.hostname ?? '', settings.value!.hostname);
+  try {
+    await updateSettings({ hostname: settings.value!.hostname, allowed_hosts: settings.value!.allowed_hosts });
+  } catch (err) {
+    // updateSettings() has already told the user why. A failed re-read still means the device took
+    // the name, and a page opened by the old one cannot re-read it.
+    console.error('Failed to save the device name', err);
+    if (!(err instanceof SettingsRefreshError)) {
+      return;
+    }
+  }
+  if (target !== null) {
+    location.assign(target);
+  }
+};
+
 const updateInterface = async () => {
   if (isChanged(['login', 'web_port']) || newPasswordEntered.value) {
     const json: DeepPartial<Settings> = {
@@ -284,7 +305,7 @@ const updateInterface = async () => {
         <section class="card">
           <form
             autocomplete="off"
-            @submit.prevent="updateSettings({ hostname: settings!.hostname, allowed_hosts: settings!.allowed_hosts })"
+            @submit.prevent="updateDeviceName"
           >
             <div class="card-header">
               <div class="card-title-wrap">
