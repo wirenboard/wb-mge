@@ -30,6 +30,7 @@ extern char      mock_auth_check_current_password_last[64];
 extern bool      mock_auth_check_current_password_last_was_null;
 extern uint32_t  mock_auth_client_wait_seconds;
 extern int       mock_setting_items_credential_reads;
+extern const char *mock_setting_items_save_error_key;
 void             mock_json_utils_set_request(cJSON *request);
 const char      *mock_json_utils_last_response_error(void);
 int              mock_json_utils_last_response_retry_after(void);
@@ -1631,6 +1632,23 @@ void test_post_resending_the_stored_credentials_keeps_the_sessions(void)
     TEST_ASSERT_EQUAL_INT(0, mock_auth_open_session_called);
 }
 
+// The credentials are written before the settings that follow them: a request that fails at one of
+// those has still changed the password, and the other sessions must end all the same.
+void test_post_failing_after_the_password_was_written_still_drops_the_other_sessions(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A password written by a request that failed later still ends the sessions");
+    LOG_MESSAGE();
+
+    mock_setting_items_save_error = ESP_ERR_NVS_NO_FREE_PAGES;
+    mock_setting_items_save_error_key = KEY_WEB_PORT;
+    post_settings("{\"pass\": \"operator12\", \"web_port\": 8080}");
+
+    TEST_ASSERT_EQUAL_STRING("operator12", read_setting(KEY_PASS));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_auth_drop_other_sessions_called, "the password has changed");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_auth_open_session_called, "the first password gets its session");
+}
+
 void test_post_refused_credentials_change_keeps_the_sessions(void)
 {
     LOG_MESSAGE();
@@ -1964,6 +1982,7 @@ int main(void)
     RUN_TEST(test_post_resending_the_stored_login_while_the_client_waits_is_refused);
     RUN_TEST(test_post_settings_without_credentials_do_not_wait);
     RUN_TEST(test_post_without_credentials_does_not_read_them);
+    RUN_TEST(test_post_failing_after_the_password_was_written_still_drops_the_other_sessions);
 
     return UNITY_END();
 }

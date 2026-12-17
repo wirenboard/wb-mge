@@ -126,6 +126,15 @@ static bool nvs_str_equals(const char *nvs_key, const char *expected);
 static bool settings_request_changes_credentials(cJSON *request_json);
 static bool settings_request_carries_credentials(cJSON *request_json);
 
+// Which of the login and the password a request changes, found before it is written.
+typedef struct {
+    bool login;
+    bool pass;
+} settings_credential_changes_t;
+
+static settings_credential_changes_t settings_request_credential_changes(cJSON *request_json);
+static bool settings_credentials_written(cJSON *request_json, settings_credential_changes_t changes);
+
 static const write_only_setting_t *find_write_only_setting(const char *setting_key)
 {
     for (size_t i = 0; i < ARRAY_SIZE(write_only_settings); i++) {
@@ -441,14 +450,34 @@ static bool validate_credentials(cJSON *request_json)
     return (strncmp(login, pass, SETTING_ITEM_MAX_STR_LEN) != 0);
 }
 
-// True when the request carries a login or a password other than the stored one; resending the
-// stored values, as the System page does with the login on every save of its form, changes nothing.
-static bool settings_request_changes_credentials(cJSON *request_json)
+// Resending the stored values, as the System page does with the login on every save of its form,
+// changes nothing.
+static settings_credential_changes_t settings_request_credential_changes(cJSON *request_json)
 {
     cJSON *login_item = cJSON_GetObjectItem(request_json, "login");
     cJSON *pass_item = cJSON_GetObjectItem(request_json, "pass");
-    return (cJSON_IsString(login_item) && !nvs_str_equals(KEY_LOGIN, login_item->valuestring)) ||
-           (cJSON_IsString(pass_item) && !nvs_str_equals(KEY_PASS, pass_item->valuestring));
+    settings_credential_changes_t changes = {
+        .login = (cJSON_IsString(login_item) && (!nvs_str_equals(KEY_LOGIN, login_item->valuestring))),
+        .pass = (cJSON_IsString(pass_item) && (!nvs_str_equals(KEY_PASS, pass_item->valuestring))),
+    };
+    return changes;
+}
+
+// True when the request carries a login or a password other than the stored one.
+static bool settings_request_changes_credentials(cJSON *request_json)
+{
+    settings_credential_changes_t changes = settings_request_credential_changes(request_json);
+    return (changes.login || changes.pass);
+}
+
+// True when a login or a password the request changes is now the stored one: written, whatever
+// happened to the rest of the request.
+static bool settings_credentials_written(cJSON *request_json, settings_credential_changes_t changes)
+{
+    cJSON *login_item = cJSON_GetObjectItem(request_json, "login");
+    cJSON *pass_item = cJSON_GetObjectItem(request_json, "pass");
+    return ((changes.login && nvs_str_equals(KEY_LOGIN, login_item->valuestring)) ||
+            (changes.pass && nvs_str_equals(KEY_PASS, pass_item->valuestring)));
 }
 
 // True when the request carries a login or a password, the stored ones included.
@@ -1141,7 +1170,8 @@ esp_err_t settings_post_handler(httpd_req_t *req)
     settings_save_timer_wait();
 
     // Read before the write makes the request and the stored values equal.
-    bool changes_credentials = settings_request_changes_credentials(request_json);
+    settings_credential_changes_t credential_changes = settings_request_credential_changes(request_json);
+    bool changes_credentials = (credential_changes.login || credential_changes.pass);
     bool had_password = auth_password_is_set();
 
     // A session alone does not let anybody change the login or the password: a stolen one would
@@ -1177,11 +1207,12 @@ esp_err_t settings_post_handler(httpd_req_t *req)
     }
 
     // Whoever else held a session no longer knows the login or the password: only the session
-    // that changed them stays. A request the device refused changed nothing. The one that set the
-    // first password came without a session, as none was needed: it gets one, so its client is not
-    // sent to the login page by its next request.
+    // that changed them stays. The one that set the first password came without a session, as none
+    // was needed: it gets one, so its client is not sent to the login page by its next request.
+    // Decided by what the storage holds now, not by "success": a request that failed at a setting
+    // written after the credentials has changed them all the same.
     char cookie_header[AUTH_COOKIE_HEADER_MAX_LEN] = {0};
-    if (changes_credentials && cJSON_IsTrue(cJSON_GetObjectItem(response_json, "success"))) {
+    if (changes_credentials && settings_credentials_written(request_json, credential_changes)) {
         auth_drop_other_sessions(req);
         if (!had_password && auth_password_is_set()) {
             (void)auth_open_session(req, cookie_header);    // logs a failure itself

@@ -25,6 +25,7 @@ static int          mock_store_count = 0;
 // Fault-injection controls (set by test before calling SUT)
 // -------------------------------------------------------------------
 esp_err_t mock_setting_items_save_error = ESP_OK;     // error to return from save*
+const char *mock_setting_items_save_error_key = NULL; // only this key fails; NULL: every key
 const char *mock_setting_items_ap_pass_source = AP_PASS_SOURCE_EFUSE_STR;   // NULL: read error
 esp_err_t mock_setting_items_validate_error = ESP_OK; // error to return from validate
 
@@ -39,6 +40,7 @@ void mock_setting_items_reset(void)
     memset(mock_store, 0, sizeof(mock_store));
     mock_store_count = 0;
     mock_setting_items_save_error = ESP_OK;
+    mock_setting_items_save_error_key = NULL;
     mock_setting_items_ap_pass_source = AP_PASS_SOURCE_EFUSE_STR;
     mock_setting_items_validate_error = ESP_OK;
     mock_setting_items_save_call_count = 0;
@@ -95,10 +97,16 @@ static esp_err_t store_read(const char *key, char *value)
 // setting_items API implementation
 // -------------------------------------------------------------------
 
+static bool save_fails(const char *key)
+{
+    return ((mock_setting_items_save_error != ESP_OK) &&
+            ((mock_setting_items_save_error_key == NULL) || (strcmp(key, mock_setting_items_save_error_key) == 0)));
+}
+
 esp_err_t setting_items_save(const char *key, const char *value)
 {
     mock_setting_items_save_call_count++;
-    if (mock_setting_items_save_error != ESP_OK) {
+    if (save_fails(key)) {
         return mock_setting_items_save_error;
     }
     return store_write(key, value);
@@ -107,7 +115,7 @@ esp_err_t setting_items_save(const char *key, const char *value)
 esp_err_t setting_items_save_bool(const char *key, bool value)
 {
     mock_setting_items_save_call_count++;
-    if (mock_setting_items_save_error != ESP_OK) {
+    if (save_fails(key)) {
         return mock_setting_items_save_error;
     }
     return store_write(key, value ? "true" : "false");
@@ -116,7 +124,7 @@ esp_err_t setting_items_save_bool(const char *key, bool value)
 esp_err_t setting_items_save_int(const char *key, int value)
 {
     mock_setting_items_save_call_count++;
-    if (mock_setting_items_save_error != ESP_OK) {
+    if (save_fails(key)) {
         return mock_setting_items_save_error;
     }
     char buf[32];
