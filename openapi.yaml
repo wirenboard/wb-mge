@@ -15,6 +15,9 @@ info:
     names another host than Host does, or is "null", the request gets the ForeignOrigin response
     and the WebSocket is closed right after the handshake. The scheme and the ports are not
     compared. A request without Origin, as from a script, is served.
+
+    A JSON request body nested deeper than 16 levels is refused as invalid JSON (400) by every
+    endpoint; the sniffer WebSocket ignores such a message.
 servers:
   - url: http://localhost
 security:
@@ -99,7 +102,9 @@ paths:
                     error: "Too many failed login attempts"
                     retry_after: 4
         '400':
-          description: Bad request
+          description: >-
+            Bad request: a body that is not JSON, or one larger than 256 bytes ("Login request is
+            too large"), which is refused before it is parsed.
           content:
             application/json:
               schema:

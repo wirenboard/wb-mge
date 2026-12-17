@@ -612,8 +612,11 @@ A request that changes something - any method but `GET`, `HEAD` and `OPTIONS` - 
 WebSocket are taken from a browser only from the device's own pages. A page of another site that
 sends one gets `403 Forbidden` (the WebSocket is closed), because the browser names that site in
 the `Origin` header and it is not the host the request is addressed to. The scheme and the ports are
-not compared, so a proxy in front of the device may serve it over HTTPS. Scripts and other clients
-send no `Origin` and are served as before. The frontend dev server drops `Origin` in its proxy.
+not compared, so a proxy in front of the device may serve it over HTTPS. Such a proxy has to pass
+the original `Host` on (in nginx `proxy_set_header Host $host;`), and that name has to be in
+**Allowed names**: a proxy that sends the device's address as `Host` gets `403` for every change,
+because the browser's `Origin` names the proxy. Scripts and other clients send no `Origin` and are
+served as before. The frontend dev server drops `Origin` in its proxy.
 
 Every reply forbids showing the web interface in a frame of another page
 (`Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`), so a page of another
