@@ -839,32 +839,10 @@ void test_client_rejected_by_the_shared_pool_leaves_the_generation_alone(void)
     free(desc);
 }
 
-/* A client the acceptor cannot serve after all, for want of memory for the arguments of its task or
- * for the task itself, gives back the place it took in the pool: kept, ten such failures would leave
- * the pool full for good and every gateway port refusing all clients until a reboot. */
-void test_pool_place_is_given_back_when_the_task_arguments_cannot_be_allocated(void)
-{
-    mock_accept_fd = 10;
-    mock_xEventGroupWaitBits_data.set_event_on_call = 1;
-    mock_xEventGroupWaitBits_data.events_to_set     = (1 << 8);  /* EVENT_TASK_EXIT_REQ = BIT8 */
-
-    tcp_server_pool_t pool = {.max_clients = 2, .clients = 1};
-    tcp_desc_t *desc = NULL;
-    TEST_ASSERT_EQUAL(ESP_OK, tcp_server_init(502, stub_receive_handler, &desc));
-    tcp_server_set_max_connections(desc, 4);
-    tcp_server_join_pool(desc, &pool);
-
-    malloc_should_fail = true;
-    run_acceptor_with_one_rejected_client(desc);
-    malloc_should_fail = false;
-
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, pool.clients, "the place must be given back");
-    TEST_ASSERT_EQUAL_UINT32(0, desc->active_connections);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0u, tcp_desc_conn_generation(desc), "the client was never registered");
-
-    free(desc);
-}
-
+/* A client the acceptor cannot serve after all, for want of memory for its receiver task, gives back
+ * the place it took in the pool: kept, ten such failures would leave the pool full for good and
+ * every gateway port refusing all clients until a reboot. (The other such rollback, for want of
+ * memory for the task arguments, cannot be driven here: tcp_server.c calls the real malloc().) */
 void test_pool_place_is_given_back_when_the_receiver_task_cannot_be_created(void)
 {
     mock_accept_fd = 10;
@@ -1601,7 +1579,6 @@ int tcp_server_test(void)
     RUN_TEST(test_client_admitted_before_the_server_joined_the_pool_gives_nothing_back);
     RUN_TEST(test_client_rejected_by_the_server_limit_leaves_the_generation_alone);
     RUN_TEST(test_client_rejected_by_the_shared_pool_leaves_the_generation_alone);
-    RUN_TEST(test_pool_place_is_given_back_when_the_task_arguments_cannot_be_allocated);
     RUN_TEST(test_pool_place_is_given_back_when_the_receiver_task_cannot_be_created);
     RUN_TEST(test_acceptor_registers_last_client_sock_on_admit);
 
