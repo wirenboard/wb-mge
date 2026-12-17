@@ -133,7 +133,7 @@ export interface Settings {
   login: string;
   // Never sent by the device, only to it: a new password.
   pass?: string;
-  // Only sent to the device, with a new login or password once the factory password is gone.
+  // Only sent to the device, with a new login or password while a password is set.
   current_pass?: string;
   web_port: number;
   allowed_hosts?: string;

@@ -662,7 +662,8 @@ seconds are left. A successful login clears the count.
 A login opens a session: the `session_id` cookie with a random 128-bit id. Up to 10 sessions live at
 once. A session ends a day after the login, on logout, when the login or the password is changed
 (every session except the one that changed them) and on a factory reset of the settings (every
-session). Sessions survive a reboot command and a firmware update, not a power loss. The sniffer
+session). Sessions survive a reboot command and a firmware update, and their day is then counted
+from the restart; they do not survive a power loss. The sniffer
 WebSocket is closed when the session it was opened with ends: at once on a logout or when sessions
 are dropped, within 30 s once its day is over.
 
@@ -710,10 +711,10 @@ in the web UI. This mode cannot be reversed via the API.
 **Activate via API (requires reboot to take effect):**
 
 ```bash
-# Authenticate first
+# Authenticate first (a device without a password needs no login)
 curl -s -c cookies.txt -X POST http://192.168.0.7/auth \
   -H 'Content-Type: application/json' \
-  -d '{"login":"admin","pass":"admin"}'
+  -d '{"login":"<login>","pass":"<password>"}'
 
 # Permanently disable Wi-Fi
 curl -s -b cookies.txt -X POST http://192.168.0.7/settings \

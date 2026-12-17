@@ -1,8 +1,9 @@
 """Web interface sessions.
 
 A session id is 128 random bits, written as 32 lowercase hex digits in the session_id cookie.
-A session ends a day after its login (checked by the host unit tests: QEMU cannot wait a day),
-on logout, when ten newer logins push it out, and when the sessions are dropped:
+A session ends a day after its login, or after the software restart it survived (checked by the
+host unit tests: QEMU cannot wait a day), on logout, when ten newer logins push it out, and when
+the sessions are dropped:
 
 - a change of the login or the password ends every session except the one that made it;
   resending the stored credentials, as the System page does with the login on every save, changes

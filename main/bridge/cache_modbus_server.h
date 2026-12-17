@@ -5,9 +5,9 @@
 // Default TCP port for the cache Modbus server.
 #define CACHE_MODBUS_SERVER_PORT 504
 
-// How many clients the cache server takes at once. Every client holds a socket and a receiver task;
-// the server answers from memory without waiting for the bus, so it serves more masters at once than
-// a gateway port. The socket budget for it is checked in main.c.
+// How many clients the cache server takes at once: as many as its reassembly table has slots for,
+// like a gateway port. Every client holds a socket and a receiver task; the memory all of them need
+// together is bounded by the shared pool in modbus_tcp.h, and the socket budget is checked in main.c.
 #define CACHE_MODBUS_SERVER_MAX_CLIENTS 8
 
 /**

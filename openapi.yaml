@@ -51,7 +51,7 @@ paths:
                 pass:
                   type: string
                   minLength: 0
-                  maxLength: 32
+                  maxLength: 31
                   pattern: '^[ -~]*$'
                   description: "Password, printable ASCII characters"
               required: [login, pass]
@@ -1491,17 +1491,17 @@ components:
         login. A session ends a day after its login, on POST /logout, when a POST /settings changes
         the login or the password (every session except the one that sent it) and on a factory
         reset of the settings (every session). Sessions survive a software restart (reboot
-        command, firmware update), not a power loss. Dropping sessions also closes the sniffer
-        WebSocket.
+        command, firmware update), and their day is then counted from the restart; they do not
+        survive a power loss. Dropping sessions also closes the sniffer WebSocket.
   responses:
     UnauthorizedError:
       description: Unauthorized - Session cookie required or invalid
     MisdirectedRequest:
       description: >-
         421 Misdirected Request - the Host header is not a name of the device. The plain-text body,
-        in Russian and in English, names the refused host (without the port, cut to 64 characters,
-        bytes outside printable ASCII replaced by "?") and tells the user to open the device by
-        its IP address and add the name to the allowed names.
+        in English, names the refused host (without the port, cut to 64 characters, bytes outside
+        printable ASCII replaced by "?") and tells the user to open the device by its IP address
+        and add the name to the allowed names.
       content:
         text/plain:
           schema:
@@ -1509,8 +1509,8 @@ components:
     ForeignOrigin:
       description: >-
         403 Forbidden - a request that changes something came from a page of another site: its
-        Origin names another host than Host does. The plain-text body, in Russian and in English,
-        tells the user to open the web interface of the device by its address or name.
+        Origin names another host than Host does. The plain-text body, in English, tells the user
+        to open the web interface of the device by its address or name.
       content:
         text/plain:
           schema:

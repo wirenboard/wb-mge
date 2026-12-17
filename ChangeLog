@@ -3,7 +3,7 @@
     * change:   no factory password: until one is set, the web interface and the API are open (password_set: false in GET /session); the web interface offers to set a username and a password, once per browser; a device updated from an earlier version keeps its password, admin included
     * change:   a password is 8 to 31 characters and differs from the login; changing the login or the password needs the current one (current_pass)
     * change:   after 5 failed logins in a row a client waits 1 to 60 s before the next attempt
-    * change:   a session lasts a day; changing the credentials ends the other sessions, a factory reset ends all; the sniffer WebSocket closes with its session; session ids are 128-bit
+    * change:   a session lasts a day from the login or from a software restart; changing the credentials ends the other sessions, a factory reset ends all; the sniffer WebSocket closes with its session; session ids are 128-bit
     * change:   the web interface and the API answer only to the device's own names and to the new "Allowed names" setting, others get 421
     * change:   requests that change something and the sniffer WebSocket are refused with 403 when their Origin is another site
     * change:   every reply carries Content-Security-Policy, X-Frame-Options, X-Content-Type-Options and Referrer-Policy, JSON replies also Cache-Control: no-store
