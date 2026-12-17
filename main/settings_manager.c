@@ -132,6 +132,7 @@ typedef struct {
 } settings_credential_changes_t;
 
 static settings_credential_changes_t settings_request_credential_changes(cJSON *request_json);
+static bool settings_stored_credential_may_be(const char *nvs_key, const char *expected);
 static bool settings_credentials_written(cJSON *request_json, settings_credential_changes_t changes);
 
 static const write_only_setting_t *find_write_only_setting(const char *setting_key)
@@ -476,12 +477,23 @@ static bool settings_request_changes_credentials(cJSON *request_json)
 
 // True when a login or a password the request changes is now the stored one: written, whatever
 // happened to the rest of the request.
+// True when the stored value is expected, or cannot be read back: a credential that may have
+// changed counts as written, so the other sessions end rather than outlive the change.
+static bool settings_stored_credential_may_be(const char *nvs_key, const char *expected)
+{
+    char value[SETTING_ITEM_MAX_STR_LEN] = {0};
+    if (setting_items_read_stored(nvs_key, value) != ESP_OK) {
+        return true;
+    }
+    return (strncmp(value, expected, SETTING_ITEM_MAX_STR_LEN) == 0);
+}
+
 static bool settings_credentials_written(cJSON *request_json, settings_credential_changes_t changes)
 {
     cJSON *login_item = cJSON_GetObjectItem(request_json, "login");
     cJSON *pass_item = cJSON_GetObjectItem(request_json, "pass");
-    return ((changes.login && nvs_str_equals(KEY_LOGIN, login_item->valuestring)) ||
-            (changes.pass && nvs_str_equals(KEY_PASS, pass_item->valuestring)));
+    return ((changes.login && settings_stored_credential_may_be(KEY_LOGIN, login_item->valuestring)) ||
+            (changes.pass && settings_stored_credential_may_be(KEY_PASS, pass_item->valuestring)));
 }
 
 // True when the request carries a login or a password, the stored ones included.

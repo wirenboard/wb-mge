@@ -31,6 +31,7 @@ extern bool      mock_auth_check_current_password_last_was_null;
 extern uint32_t  mock_auth_client_wait_seconds;
 extern int       mock_setting_items_credential_reads;
 extern const char *mock_setting_items_extra_secret_key;
+extern const char *mock_setting_items_unreadable_after_write_key;
 extern const char *mock_setting_items_save_error_key;
 void             mock_json_utils_set_request(cJSON *request);
 const char      *mock_json_utils_last_response_error(void);
@@ -1650,6 +1651,20 @@ void test_post_failing_after_the_password_was_written_still_drops_the_other_sess
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_auth_open_session_called, "the first password gets its session");
 }
 
+// A password that cannot be read back after the write may have changed: the other sessions end
+// rather than outlive it.
+void test_post_drops_the_other_sessions_when_the_new_password_cannot_be_read_back(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "A written password that cannot be read back still ends the sessions");
+    LOG_MESSAGE();
+
+    mock_setting_items_unreadable_after_write_key = KEY_PASS;
+    post_settings("{\"pass\": \"operator12\"}");
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, mock_auth_drop_other_sessions_called, "the password may have changed");
+}
+
 void test_post_refused_credentials_change_keeps_the_sessions(void)
 {
     LOG_MESSAGE();
@@ -1987,6 +2002,7 @@ int main(void)
     RUN_TEST(test_post_login_change_without_a_password_opens_no_session);
     RUN_TEST(test_post_changing_the_login_drops_the_other_sessions);
     RUN_TEST(test_post_resending_the_stored_credentials_keeps_the_sessions);
+    RUN_TEST(test_post_drops_the_other_sessions_when_the_new_password_cannot_be_read_back);
     RUN_TEST(test_post_refused_credentials_change_keeps_the_sessions);
     RUN_TEST(test_post_other_settings_keep_the_sessions);
 

@@ -29,6 +29,10 @@ const char *mock_setting_items_save_error_key = NULL; // only this key fails; NU
 const char *mock_setting_items_ap_pass_source = AP_PASS_SOURCE_EFUSE_STR;   // NULL: read error
 esp_err_t mock_setting_items_validate_error = ESP_OK; // error to return from validate
 const char *mock_setting_items_extra_secret_key = NULL; // a setting marked secret besides the passwords
+// Once this key has been written, reading it back fails: setting_items_read_stored() returns the
+// error, setting_items_read() the default, as the real ones do.
+const char *mock_setting_items_unreadable_after_write_key = NULL;
+static bool unreadable_key_written = false;
 
 // Save-call counter (useful to check how many saves were attempted)
 int mock_setting_items_save_call_count = 0;
@@ -50,11 +54,13 @@ void mock_setting_items_reset(void)
     mock_setting_items_ap_pass_source = AP_PASS_SOURCE_EFUSE_STR;
     mock_setting_items_validate_error = ESP_OK;
     mock_setting_items_extra_secret_key = NULL;
+    mock_setting_items_unreadable_after_write_key = NULL;
     mock_setting_items_save_call_count = 0;
 
     // Pre-populate defaults so type introspection works
     setting_items_set_defaults(false);
     mock_setting_items_credential_reads = 0;
+    unreadable_key_written = false;
 }
 
 // -------------------------------------------------------------------
@@ -70,8 +76,18 @@ static int find_entry(const char *key)
     return -1;
 }
 
+static bool read_fails(const char *key)
+{
+    return (unreadable_key_written && (strcmp(key, mock_setting_items_unreadable_after_write_key) == 0));
+}
+
 static esp_err_t store_write(const char *key, const char *value)
 {
+    if ((mock_setting_items_unreadable_after_write_key != NULL) &&
+        (strcmp(key, mock_setting_items_unreadable_after_write_key) == 0))
+    {
+        unreadable_key_written = true;
+    }
     int idx = find_entry(key);
     if (idx >= 0) {
         strncpy(mock_store[idx].value, value, MOCK_VAL_LEN - 1);
@@ -141,6 +157,10 @@ esp_err_t setting_items_save_int(const char *key, int value)
 
 esp_err_t setting_items_read_stored(const char *key, char *value)
 {
+    if (read_fails(key)) {
+        value[0] = '\0';
+        return ESP_FAIL;
+    }
     return store_read(key, value);
 }
 
@@ -148,6 +168,11 @@ esp_err_t setting_items_read(const char *key, char *value)
 {
     if ((strcmp(key, KEY_LOGIN) == 0) || (strcmp(key, KEY_PASS) == 0)) {
         mock_setting_items_credential_reads++;
+    }
+    if (read_fails(key)) {
+        strncpy(value, setting_items_get_default_value(key), MOCK_VAL_LEN - 1);
+        value[MOCK_VAL_LEN - 1] = '\0';
+        return ESP_OK;
     }
     return store_read(key, value);
 }
