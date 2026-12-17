@@ -965,7 +965,7 @@ esp_err_t settings_process_request_json(cJSON *request_json, cJSON **response_js
         return ESP_OK; // Return OK so HTTP layer sends the error JSON
     }
     if (!validate_credentials(request_json)) {
-        ESP_LOGE(TAG, "The new password repeats the login — rejecting request");
+        ESP_LOGE(TAG, "The new password repeats the login - rejecting request");
         attach_warnings(*response_json, warnings);
         cJSON_AddBoolToObject(*response_json, "success", false);
         cJSON_AddStringToObject(*response_json, "error", ERROR_PASS_EQUALS_LOGIN);

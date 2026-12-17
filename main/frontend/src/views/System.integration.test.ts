@@ -1,6 +1,6 @@
 /**
- * Integration tests for System.vue: the firmware card — the channel selector, the update row and
- * its status line — and the allowed names of the device name card. The channel-release composable is the real one; fw-releases (fetch) and the
+ * Integration tests for System.vue: the firmware card - the channel selector, the update row and
+ * its status line - and the allowed names of the device name card. The channel-release composable is the real one; fw-releases (fetch) and the
  * device (api) are stubbed.
  *
  * SYS-I-001 — the offer comes from the manifest channel, not from latest.txt: exactly one fetch,
@@ -32,14 +32,14 @@
  *              download is not cancelled by the unmount, the returning page starts no second one and
  *              offers no update button, and the operation finishes on its own — leaving no timer of
  *              its own behind and no unhandled rejection.
- * SYS-I-015 — the device name card shows the allowed names; the field's pattern accepts what the
+ * SYS-I-015 - the device name card shows the allowed names; the field's pattern accepts what the
  *              firmware's validator accepts and refuses URLs, ports, underscores and empty labels.
- * SYS-I-016 — saving the device name card sends the allowed names together with the hostname.
- * SYS-I-019 — the hostname field is required, as long and with the characters the firmware's
+ * SYS-I-016 - saving the device name card sends the allowed names together with the hostname.
+ * SYS-I-019 - the hostname field is required, as long and with the characters the firmware's
  *              validator accepts, and explains a wrong name as soon as it is typed.
- * SYS-I-017 — the password field starts empty (the device never sends the password); typing a new
+ * SYS-I-017 - the password field starts empty (the device never sends the password); typing a new
  *              one asks for the current password and sends both.
- * SYS-I-018 — saving only the port sends neither password and asks for none.
+ * SYS-I-018 - saving only the port sends neither password and asks for none.
  * SYS-I-020 - on a device without a password there is no current password to ask for and no logout
  *              link; saving the first password sends it alone and marks the password set.
  * SYS-I-021 - a refused credentials change keeps the typed current password for another try.
@@ -590,7 +590,7 @@ describe('System.vue — firmware channels', () => {
   });
 });
 
-describe('System.vue — allowed names', () => {
+describe('System.vue - allowed names', () => {
   it('SYS-I-015: the device name card shows the allowed names with a pattern the firmware accepts', async () => {
     stubManifest(manifest);
     const wrapper = await mountSystem();

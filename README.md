@@ -604,11 +604,11 @@ of its own names:
 - the names in **Allowed names** on the System page (`allowed_hosts` in `POST /settings`),
   separated by commas, up to 63 characters in all.
 
-Opened by any other name — a name from the company DNS, a dynamic DNS name of a forwarded port —
+Opened by any other name - a name from the company DNS, a dynamic DNS name of a forwarded port -
 the device answers `421 Misdirected Request` with a short explanation. Open
 it by its IP address and add that name to **Allowed names**.
 
-A request that changes something — any method but `GET`, `HEAD` and `OPTIONS` — and the sniffer
+A request that changes something - any method but `GET`, `HEAD` and `OPTIONS` - and the sniffer
 WebSocket are taken from a browser only from the device's own pages. A page of another site that
 sends one gets `403 Forbidden` (the WebSocket is closed), because the browser names that site in
 the `Origin` header and it is not the host the request is addressed to. The scheme and the ports are

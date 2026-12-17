@@ -163,7 +163,7 @@ typedef struct tcp_desc_t {
     // counter is an upper bound on closes, which is what a safety check wants.
     //
     // This counter belongs to the DESCRIPTOR, not to an individual connection, and on an
-    // multi-client server (max_connections > 1 — which is how the modbus_tcp gateway runs)
+    // multi-client server (max_connections > 1 - which is how the modbus_tcp gateway runs)
     // that distinction is visible in production. Many clients share one descriptor and one
     // counter, so ANY client DISCONNECTING invalidates the captured pairs of all the
     // others: a reply owed to a perfectly healthy master A is dropped because unrelated

@@ -27,7 +27,7 @@ paths:
         Password guessing is slowed down per client address: after 5 failed logins in a row the
         client has to wait 1 s before its next attempt, twice as long after every further failure,
         up to 60 s. A successful login clears the count. While the client waits, the request is
-        refused without checking the credentials — the right password included — with HTTP 200,
+        refused without checking the credentials - the right password included - with HTTP 200,
         `auth: false` and the seconds left in `retry_after`. Requests without credentials are not
         counted.
 

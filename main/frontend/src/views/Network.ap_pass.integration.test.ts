@@ -1,13 +1,13 @@
 /**
- * Integration tests for Network.vue — the access point key the device never sends back.
+ * Integration tests for Network.vue - the access point key the device never sends back.
  *
- * NW-I-014 — with a key stored the field is empty and optional; saving leaves ap_pass out of the
+ * NW-I-014 - with a key stored the field is empty and optional; saving leaves ap_pass out of the
  *            request, so the stored key is kept.
- * NW-I-015 — a typed key is sent.
- * NW-I-016 — no key stored (the access point was open) makes the field required.
- * NW-I-017 — the key derived from the MAC is warned about until another one is typed; the eFuse key
+ * NW-I-015 - a typed key is sent.
+ * NW-I-016 - no key stored (the access point was open) makes the field required.
+ * NW-I-017 - the key derived from the MAC is warned about until another one is typed; the eFuse key
  *            and a key of the user's are not.
- * NW-I-018 — an open access point sends an empty key.
+ * NW-I-018 - an open access point sends an empty key.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -116,7 +116,7 @@ const saveWifi = async (wrapper: Awaited<ReturnType<typeof mountNetwork>>) => {
 
 const MAC_HINT = 'The factory password derived from the MAC address is easy to work out';
 
-describe('Network.vue — the access point key', () => {
+describe('Network.vue - the access point key', () => {
   beforeEach(() => {
     updateSettingsMock.mockReset();
   });
