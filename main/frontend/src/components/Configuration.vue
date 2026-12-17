@@ -8,6 +8,7 @@ import type { Settings } from '@/common/types';
 import Button from '@/components/Button.vue';
 import InfoRow from '@/components/InfoRow.vue';
 import PasswordInput from '@/components/PasswordInput.vue';
+import { addressAfterRename } from '@/utils/deviceAddress';
 import { downloadFile, exportFileName } from '@/utils/downloadFile';
 import { prepareSettingsImport, type SettingsImport } from '@/utils/settingsImport';
 
@@ -16,7 +17,7 @@ const PASS_SKIPPED_ALERT_TIMEOUT_MS = 10000;
 
 const { t } = useI18n();
 const fileInput = ref<any>();
-const { data, updateSettings } = useSettings();
+const { data, initData, updateSettings } = useSettings();
 const { showAlert } = useAlerts();
 // A file that waits for the current password.
 const pendingImport = ref<SettingsImport>();
@@ -40,6 +41,10 @@ const cancelImport = () => {
 };
 
 const applyImport = async (prepared: SettingsImport) => {
+  // A file with another hostname renames the device, as the name card does: a page opened by the old
+  // name moves to the new one, or every next request of it would get 421, the re-read below included.
+  const newHostname = prepared.settings.hostname;
+  const target = newHostname ? addressAfterRename(location.href, initData.value?.hostname ?? '', newHostname) : null;
   try {
     await updateSettings(prepared.settings);
   } catch (err) {
@@ -58,6 +63,9 @@ const applyImport = async (prepared: SettingsImport) => {
   cancelImport();
   if (prepared.passSkipped) {
     showAlert('import_pass_skipped', { type: 'warning', timeout: PASS_SKIPPED_ALERT_TIMEOUT_MS });
+  }
+  if (target !== null) {
+    location.assign(target);
   }
 };
 

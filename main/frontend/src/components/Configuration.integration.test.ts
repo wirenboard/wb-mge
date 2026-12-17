@@ -10,6 +10,9 @@
  * CFG-I-006 - a device without a password loads the file at once, and its password is set from then on.
  * CFG-I-007 - a file the device took but could not read back counts as loaded.
  * CFG-I-008 - a file the device refused leaves the device without a password.
+ * CFG-I-009 - a file with another hostname moves a page opened by the old name to the new one, once
+ *             the device took it: the re-read then fails with 421, as the old name is not the
+ *             device's any more. A refused file moves nothing.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -31,6 +34,7 @@ vi.mock('@/common/settings', () => ({
   SettingsRefreshError: SettingsRefreshErrorMock,
   useSettings: () => ({
     data: ref({ login: 'admin' }),
+    initData: ref({ hostname: 'wb-mge', login: 'admin' }),
     updateSettings: updateSettingsMock,
   }),
 }));
@@ -180,5 +184,26 @@ describe('Configuration.vue - loading a settings file', () => {
     expect(passwordSet.value).toBe(false);
 
     wrapper.unmount();
+  });
+
+  it('CFG-I-009: a file that renames the device moves a page opened by the old name', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { href: 'http://wb-mge.local/system', assign });
+    const renaming = { hostname: 'mge-hall', login: 'admin', wifi: { mode: 'sta', ap_pass_source: 'efuse' } };
+
+    updateSettingsMock.mockRejectedValueOnce(new SettingsRefreshErrorMock('connection_error'));
+    const wrapper = await mountConfiguration();
+    await loadFile(wrapper, renaming);
+    expect(assign).toHaveBeenCalledWith('http://mge-hall.local/system');
+    wrapper.unmount();
+
+    assign.mockClear();
+    updateSettingsMock.mockRejectedValueOnce(new Error('Invalid hostname'));
+    const refused = await mountConfiguration();
+    await loadFile(refused, renaming);
+    expect(assign).not.toHaveBeenCalled();
+    refused.unmount();
+
+    vi.unstubAllGlobals();
   });
 });

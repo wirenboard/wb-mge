@@ -45,8 +45,9 @@
  * SYS-I-021 - a refused credentials change keeps the typed current password for another try.
  * SYS-I-022 - a first password the device took but could not read back counts as set; a refused
  *              one does not.
- * SYS-I-023 - a page opened by the old name moves to the new one after a rename; one opened by an
- *              IP address stays, and so does any page when the rename was refused.
+ * SYS-I-023 - a page opened by the old name moves to the new one after a rename, also when the
+ *              re-read of the settings fails, as it does on the device (the old name gets 421); one
+ *              opened by an IP address stays, and so does any page when the rename was refused.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -748,6 +749,13 @@ describe('System.vue - allowed names', () => {
     await wrapper.find('#hostname').setValue('mge-hall');
 
     stubLocation('http://wb-mge.local/system');
+    await form.dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(assign).toHaveBeenCalledWith('http://mge-hall.local/system');
+
+    assign.mockClear();
+    stubLocation('http://wb-mge.local/system');
+    updateSettingsMock.mockRejectedValueOnce(new SettingsRefreshErrorMock('connection_error'));
     await form.dispatchEvent(new Event('submit'));
     await flushPromises();
     expect(assign).toHaveBeenCalledWith('http://mge-hall.local/system');
