@@ -1,13 +1,13 @@
 /**
- * Integration tests for Network.vue — the Wi-Fi network key the device never sends back.
+ * Integration tests for Network.vue - the Wi-Fi network key the device never sends back.
  *
- * NW-I-010 — with a key stored for the same network the field is empty, optional and says the key
+ * NW-I-010 - with a key stored for the same network the field is empty, optional and says the key
  *            is set; saving leaves sta_pass out of the request, so the stored key is kept.
- * NW-I-011 — a typed key is sent.
- * NW-I-012 — with no key stored the field is required.
- * NW-I-014 — another network or another kind of security keeps the stored key, as before the key
+ * NW-I-011 - a typed key is sent.
+ * NW-I-012 - with no key stored the field is required.
+ * NW-I-013 - an open network sends an empty key.
+ * NW-I-019 - another network or another kind of security keeps the stored key, as before the key
  *            stopped coming back: the field stays optional and saving leaves sta_pass out.
- * NW-I-013 — an open network sends an empty key.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -114,7 +114,7 @@ const saveWifi = async (wrapper: Awaited<ReturnType<typeof mountNetwork>>) => {
   return updateSettingsMock.mock.calls.at(-1)![0].wifi;
 };
 
-describe('Network.vue — the Wi-Fi network key', () => {
+describe('Network.vue - the Wi-Fi network key', () => {
   beforeEach(() => {
     updateSettingsMock.mockReset();
   });
@@ -151,7 +151,7 @@ describe('Network.vue — the Wi-Fi network key', () => {
     wrapper.unmount();
   });
 
-  it('NW-I-014: another network or another kind of security keeps the stored key', async () => {
+  it('NW-I-019: another network or another kind of security keeps the stored key', async () => {
     const wrapper = await mountNetwork(makeWifi());
     const { useSettings } = await import('@/common/settings');
     const { data } = vi.mocked(useSettings).mock.results.at(-1)!.value;

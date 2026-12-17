@@ -127,10 +127,6 @@ void sniffer_disable(unsigned port_index, sniff_reason_t reason);
 
 esp_err_t sniffer_register_handlers(httpd_handle_t server);
 
-// Closes the live-display WebSocket client, if there is one. The session is checked only when the
-// WebSocket is opened, so the sniffer closes the client this way once that session has ended.
-void sniffer_close_client(void);
-
 // The web server is about to stop: forgets it and its WebSocket client, whose socket goes with it,
 // so that nothing here uses the handle of a server that has been freed. Call before httpd_stop().
 void sniffer_forget_server(void);

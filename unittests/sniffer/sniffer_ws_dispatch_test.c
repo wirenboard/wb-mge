@@ -33,6 +33,7 @@
  * they are declared here rather than in the production header. */
 void      sniffer_ws_dispatch(sniff_packet_t *pkt);
 esp_err_t sniffer_ws_handler(httpd_req_t *req);
+void      sniffer_close_client(void);
 int       sniffer_test_get_ws_client_fd(void);
 
 /* cache_multimaster recording mock controls */

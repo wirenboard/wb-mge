@@ -75,6 +75,9 @@ static SemaphoreHandle_t ws_mutex = NULL;
 static auth_session_id_t ws_session;
 static esp_timer_handle_t session_check_timer = NULL;
 
+// Closes the live-display WebSocket client, if there is one: the session is checked only when the
+// WebSocket is opened, so the client is closed this way once its session has ended.
+SNIFFER_STATIC void sniffer_close_client(void);
 static void sniffer_close_client_of_ended_session(void);
 static void session_check_work(void *arg);
 static void session_check_timer_cb(void *arg);
@@ -1289,7 +1292,7 @@ esp_err_t sniffer_init(void)
     return ESP_OK;
 }
 
-void sniffer_close_client(void)
+SNIFFER_STATIC void sniffer_close_client(void)
 {
     if (ws_mutex == NULL) {
         return;

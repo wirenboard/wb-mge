@@ -364,20 +364,6 @@ def _button_markers_since(offset, read_timeout=_SERIAL_SCAN_MAX_S):
         time.sleep(0.5)
 
 
-def _get_settings_after_reset(api):
-    """GET /settings, logging in again if this client's session was refused.
-
-    The reset ends every session, but it also leaves the device without a password, and then
-    every request is let in: the read normally goes through either way. The teardown gives the
-    device the suite's password back.
-    """
-    resp = api.get_settings()
-    if resp.status_code == 401:
-        api.establish_password()
-        resp = api.get_settings()
-    return resp
-
-
 def _reread_term(api):
     """Re-read rs485_1.term over HTTP, for the branches that are about to convict.
 
@@ -395,7 +381,7 @@ def _reread_term(api):
     the term_key_written branch newly routes traffic through here that used to end in a skip.
     """
     try:
-        resp = _get_settings_after_reset(api)
+        resp = api.get_settings()
     except requests.exceptions.RequestException as exc:
         _skip_detector_disarmed(
             f"the serial log carried a marker that would have convicted the firmware, but "
@@ -621,7 +607,9 @@ def test_factory_reset_long_press(api):
         deadline = time.monotonic() + _REVERT_POLL_MAX_S
         term_after = None
         while time.monotonic() < deadline:
-            resp = _get_settings_after_reset(api)
+            # The reset ends every session, but it also leaves the device without a password,
+            # and then every request is let in: the read needs no login.
+            resp = api.get_settings()
             assert resp.status_code == 200, f"GET /settings returned {resp.status_code}"
             term_after = resp.json()["rs485_1"]["term"]
             if term_after is True:
@@ -827,9 +815,6 @@ def test_factory_reset_long_press(api):
             # first, so the tests after this one find the requests without a session refused.
             api.establish_password()
             restore = api.update_settings(original_settings)
-            if restore.status_code == 401:
-                api.establish_password()
-                restore = api.update_settings(original_settings)
         except requests.exceptions.RequestException as exc:
             print(f"Failed to restore settings after factory reset: {exc!r}")
         else:
