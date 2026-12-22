@@ -716,7 +716,7 @@ RSSI и SSID подключения не отображаются.
 
 ### 10.3. Device information
 
-**Ожидание:** видны serial number, uptime, heap memory (`used(hwm)/all KB`), статус PSRAM. Значения не пустые / не `null`.
+**Ожидание:** видны serial number, uptime, heap memory (`free(min)/total KB`), статус PSRAM. Значения не пустые / не `null`.
 
 ### 10.4. Power Vout
 
