@@ -465,7 +465,7 @@ const declinePasswordOffer = async () => {
 
 @media (max-width: 900px) {
   .login-viewport {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

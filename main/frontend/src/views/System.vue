@@ -688,7 +688,7 @@ const updateInterface = async () => {
     "current_password": "Current password",
     "current_password_hint": "Needed to change the username or the password",
     "wrong_password_pattern": "8 to 31 characters: Latin letters, numbers, spaces, and special characters",
-    "heap_info": "Heap used(hwm)/all",
+    "heap_info": "Heap free(min)/total",
     "kb": "KB",
     "psram_available": "{kb}",
     "psram_not_available": "Not available"

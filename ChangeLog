@@ -1,3 +1,10 @@
+2026-12-22 Vlad Zaytsev <vlad.zaitsev@wirenboard.com>
+    * version:  1.4.1
+    * fix:      Russian uptime of 111 to 114 days (211 to 214, and so on) takes the right word form: "111 дней", not "111 день"
+    * fix:      the English label of the heap line on the System page names what the line shows: free, minimum free and total
+    * fix:      the login page fits a phone screen instead of being 460 px wide
+    * fix:      the time of a sniffer packet no longer covers its sender on a phone: it moves to a second line of the packet header
+
 2026-12-16 Ilia Skochilov <ilia.skochilov@wirenboard.com>
     * version:  1.4.0
     * change:   no factory password: until one is set, the web interface and the API are open (password_set: false in GET /session); the web interface offers to set a username and a password, once per browser; a device updated from an earlier version keeps its password, admin included

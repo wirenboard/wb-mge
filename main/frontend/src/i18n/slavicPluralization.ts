@@ -3,7 +3,7 @@ export const slavicPluralization = (choice: number, choicesLength: number) => {
     return 0;
   }
 
-  const teen = choice > 10 && choice < 20;
+  const teen = choice % 100 > 10 && choice % 100 < 20;
   const endsWithOne = choice % 10 === 1;
   if (!teen && endsWithOne) {
     return 1;

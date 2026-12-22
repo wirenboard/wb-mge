@@ -325,6 +325,8 @@ const chunks32 = computed<Chunk32[]>(() => {
 }
 
 @media (max-width: 680px) {
+  .pkt-header { flex-wrap: wrap; gap: 4px 12px; }
+  .pkt-header-left { flex-basis: 100%; }
   .pkt-body { flex-direction: column; }
   .pkt-decoded { border-right: 0; border-bottom: 1px solid var(--border-color); }
   .pkt-raw { width: 100%; }
