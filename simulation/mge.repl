@@ -1,0 +1,4 @@
+// WB-MGE v.3: its ESP32 with 4 MiB of flash, as wb-mcu-simulator describes the chip (the `path add` of mge.resc
+// makes "mcu/..." resolve there). What the board adds around the chip - the Ethernet PHY, the TCA9535 expander, the
+// RS-485 transceivers - is not described yet: the firmware reaches app_main without it.
+using "mcu/esp32.repl"

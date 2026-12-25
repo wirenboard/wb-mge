@@ -1,0 +1,6 @@
+# Extra sdkconfig overrides for the Renode build.
+# Applied on top of the QEMU build's chain, "sdkconfig.qemu.minimal;sdkconfig.qemu.extra" (see renode.mk):
+# the Renode build is the QEMU build with the differences below.
+
+# No PSRAM, as on the device: sdkconfig.mge_v3 builds without it, only the QEMU build of MGE turns it on.
+CONFIG_SPIRAM=n

@@ -1,0 +1,24 @@
+# WB-MGE v.3 in Renode: the boot chain of the device - ESP32 mask ROM, the 2nd-stage bootloader, the application -
+# from a 4 MiB flash image.
+#
+# The caller sets the images (renode.mk does, see `make renode-boot`):
+#   $rom    esp32-v3-rom.bin, the ESP32 mask ROM
+#   $flash  flash image (esptool merge_bin --fill-flash-size=4MB)
+#   $efuse  124-byte eFuse image (wb-mcu-simulator esp32_efuse.py)
+#   $uart0  file that receives UART0, the console
+# and then starts the emulation (`start`, or `emulation RunFor`).
+
+$name?="mge"
+
+include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32.cs
+path add $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode
+
+mach create $name
+machine LoadPlatformDescription $ORIGIN/mge.repl
+
+sysbus LoadBinary $rom 0x40000000
+sysbus LoadBinary $rom 0x3FF90000 offset=0x60000
+sysbus LoadBinary $flash 0x10000000
+efuse LoadImage $efuse
+
+uart0 CreateFileBackend $uart0 true
