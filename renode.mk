@@ -18,16 +18,20 @@ RENODE_LOG := $(CURDIR)/$(RENODE_BUILD_DIR)/renode.log
 # The factory MAC of the eFuse image: a locally administered unicast address, so it can't clash with a real device.
 RENODE_MAC := 02:00:00:00:4d:01
 
+# What renode-boot and renode-run download. Not under build/: build-idf-project-qemu runs idf.py fullclean, which
+# empties build/, after a hardware build.
+RENODE_DOWNLOADS := $(CURDIR)/.renode
+
 # The ESP32 mask ROM (rev. 3) the boot starts from, as Antmicro publishes it for Renode; the same image as the
 # esp32-v3-rom.bin of Espressif's QEMU.
-RENODE_ROM := $(CURDIR)/build/esp32-v3-rom.bin
+RENODE_ROM := $(RENODE_DOWNLOADS)/esp32-v3-rom.bin
 RENODE_ROM_SHA1 := c76e96d5bbab3cf190dbecd777fe84b75256da9e
 RENODE_ROM_URL := https://dl.antmicro.com/projects/renode/esp32-v3-rom.bin-s_455722-$(RENODE_ROM_SHA1)
 
-# Renode itself: RENODE_BIN, or the portable release wb-mcu-simulator pins, downloaded into build/ (Linux x86_64).
+# Renode itself: RENODE_BIN, or the portable release wb-mcu-simulator pins, downloaded (Linux x86_64).
 SIMULATOR_ROOT := $(CURDIR)/wb-mcu-simulator/src/wb_mcu_simulator
 RENODE_VERSION = $(shell $(SED) -n 's/^RENODE_VERSION = "\(.*\)"$$/\1/p' $(SIMULATOR_ROOT)/runner.py 2>/dev/null)
-RENODE_PORTABLE_BIN = $(CURDIR)/build/renode_$(RENODE_VERSION)-portable/renode
+RENODE_PORTABLE_BIN = $(RENODE_DOWNLOADS)/renode_$(RENODE_VERSION)-portable/renode
 RENODE_BIN ?= $(RENODE_PORTABLE_BIN)
 
 # Virtual seconds renode-boot runs the firmware for.
@@ -60,11 +64,11 @@ $(RENODE_ROM):
 	@mv $@.tmp $@
 
 $(RENODE_PORTABLE_BIN):
-	@mkdir -p build
-	@curl -fL --retry 3 -o build/renode.tar.gz \
+	@mkdir -p $(RENODE_DOWNLOADS)
+	@curl -fL --retry 3 -o $(RENODE_DOWNLOADS)/renode.tar.gz \
 	    https://github.com/renode/renode/releases/download/v$(RENODE_VERSION)/renode-$(RENODE_VERSION).linux-portable.tar.gz
-	@tar -xzf build/renode.tar.gz -C build
-	@rm -f build/renode.tar.gz
+	@tar -xzf $(RENODE_DOWNLOADS)/renode.tar.gz -C $(RENODE_DOWNLOADS)
+	@rm -f $(RENODE_DOWNLOADS)/renode.tar.gz
 
 # Boot the Renode build in Renode headless for RENODE_BOOT_SECONDS of virtual time: ROM, the 2nd-stage bootloader and
 # the application, with UART0 written to $(RENODE_UART0_LOG) and Renode's own log to $(RENODE_LOG).
