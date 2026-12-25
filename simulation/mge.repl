@@ -1,4 +1,13 @@
 // WB-MGE v.3: its ESP32 with 4 MiB of flash, as wb-mcu-simulator describes the chip (the `path add` of mge.resc
-// makes "mcu/..." resolve there). What the board adds around the chip - the Ethernet PHY, the TCA9535 expander, the
-// RS-485 transceivers - is not described yet: the firmware reaches app_main without it.
+// makes "mcu/..." resolve there), and the Ethernet PHY. The rest the board adds around the chip - the TCA9535 expander,
+// the RS-485 transceivers - is not described yet: the firmware runs without it.
 using "mcu/esp32.repl"
+
+// The RTL8201FI PHY (U6), MDIO address 0 by its straps. Its ID is that of the RTL8201, which ESP-IDF's driver checks
+// (OUI 0x000732, model 1); BMCR reads 100 Mbit/s, full duplex, autonegotiation on, which the driver takes for the
+// link's speed and duplex, and BMSR keeps the model's default: link up, autonegotiation complete. Writes do not change
+// it.
+phy: Network.EthernetPhysicalLayer @ emac 0
+    Id1: 0x001C
+    Id2: 0xC816
+    BasicControl: 0x3100

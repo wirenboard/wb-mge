@@ -6,15 +6,18 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_check.h"
+#include "sdkconfig.h"
 
-// QEMU build conditional includes
-#if (QEMU_BUILD)
+// The QEMU build drives the OpenCores Ethernet MAC of QEMU (ethernet_qemu.c). Every other build drives the device's
+// ESP32 EMAC and its PHY - the Renode build too, which is the QEMU build with OpenETH turned off in
+// sdkconfig.renode.extra: Renode models the device's Ethernet.
+#ifdef CONFIG_ETH_USE_OPENETH
     #include "ethernet_qemu.h"
 #else
     #include "driver/gpio.h"
 #endif
 
-#if (!QEMU_BUILD)
+#ifndef CONFIG_ETH_USE_OPENETH
     #define ETH_PHY_RTL8201     1
     #define ETH_MDC_GPIO        GPIO_NUM_23
     #define ETH_MDIO_GPIO       GPIO_NUM_18
@@ -27,7 +30,7 @@ static const char *TAG = "ethernet";
 static esp_eth_handle_t s_eth_handle = NULL;
 static esp_netif_t* s_eth_netif = NULL;
 
-#if (QEMU_BUILD)
+#ifdef CONFIG_ETH_USE_OPENETH
 
     esp_err_t ethernet_init(esp_event_handler_t eth_event_handler, esp_netif_ip_info_t* static_ip, char * netif_hostname)
     {
@@ -165,7 +168,7 @@ static esp_netif_t* s_eth_netif = NULL;
         return ESP_OK;
     }
 
-#endif // QEMU_BUILD
+#endif // CONFIG_ETH_USE_OPENETH
 
 esp_eth_handle_t ethernet_get_handle(void)
 {

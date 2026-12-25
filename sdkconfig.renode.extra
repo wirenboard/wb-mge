@@ -4,3 +4,9 @@
 
 # No PSRAM, as on the device: sdkconfig.mge_v3 builds without it, only the QEMU build of MGE turns it on.
 CONFIG_SPIRAM=n
+
+# The device's Ethernet, which Renode models - the ESP32 EMAC, RMII with the reference clock in on GPIO0, and the
+# RTL8201 PHY that main/network/ethernet.c drives - instead of QEMU's OpenCores MAC. The rest of the EMAC options keep
+# their Kconfig defaults, the values of sdkconfig.mge_v3.
+CONFIG_ETH_USE_OPENETH=n
+CONFIG_ETH_USE_ESP32_EMAC=y

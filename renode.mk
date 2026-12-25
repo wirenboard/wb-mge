@@ -2,9 +2,10 @@
 # Renode targets
 #######################################
 
-# The Renode build is the QEMU build - its defaults chain, the OpenETH sources that CONFIG_ETH_USE_OPENETH selects and
-# the IDF patches of qemu-apply-idf-patches - with sdkconfig.renode.extra on top. It has a build directory and an
-# sdkconfig of its own, so neither build reconfigures the other's.
+# The Renode build is the QEMU build - its defaults chain, the sources and the QEMU_BUILD define that
+# CONFIG_ETH_USE_OPENETH=1 in the environment selects in the CMakeLists, the IDF patches of qemu-apply-idf-patches -
+# with sdkconfig.renode.extra on top, which also turns OpenETH off for the device's Ethernet. It has a build directory
+# and an sdkconfig of its own, so neither build reconfigures the other's.
 RENODE_BUILD_DIR := build/renode
 RENODE_SDKCONFIG := sdkconfig.renode_build
 RENODE_IDF_PY = CONFIG_ETH_USE_OPENETH=1 $(IDF_PY) -B $(RENODE_BUILD_DIR) -DSDKCONFIG=$(RENODE_SDKCONFIG) \
@@ -33,6 +34,13 @@ SIMULATOR_ROOT := $(CURDIR)/wb-mcu-simulator/src/wb_mcu_simulator
 RENODE_VERSION = $(shell $(SED) -n 's/^RENODE_VERSION = "\(.*\)"$$/\1/p' $(SIMULATOR_ROOT)/runner.py 2>/dev/null)
 RENODE_PORTABLE_BIN = $(RENODE_DOWNLOADS)/renode_$(RENODE_VERSION)-portable/renode
 RENODE_BIN ?= $(RENODE_PORTABLE_BIN)
+
+# gvproxy, the user-mode network stack renode-run puts the machine's Ethernet on (containers/gvisor-tap-vsock), Linux
+# x86_64.
+GVPROXY_VERSION := v0.9.1
+GVPROXY_SHA256 := 57130c0ca7f7d26e6980a8065afb097b7081bda81f866c87357b3eb614b8b4e3
+GVPROXY_URL := https://github.com/containers/gvisor-tap-vsock/releases/download/$(GVPROXY_VERSION)/gvproxy-linux-amd64
+GVPROXY := $(RENODE_DOWNLOADS)/gvproxy-$(GVPROXY_VERSION)
 
 # Virtual seconds renode-boot runs the firmware for.
 RENODE_BOOT_SECONDS ?= 20
@@ -63,6 +71,14 @@ $(RENODE_ROM):
 	    || { rm -f $@.tmp; echo "ERROR: $(RENODE_ROM_URL) is not the ROM of sha1 $(RENODE_ROM_SHA1)"; exit 1; }
 	@mv $@.tmp $@
 
+$(GVPROXY):
+	@mkdir -p $(dir $@)
+	@curl -fL --retry 3 -o $@.tmp $(GVPROXY_URL)
+	@python3 -c "import hashlib, sys; sys.exit(hashlib.sha256(open('$@.tmp', 'rb').read()).hexdigest() != '$(GVPROXY_SHA256)')" \
+	    || { rm -f $@.tmp; echo "ERROR: $(GVPROXY_URL) is not the gvproxy of sha256 $(GVPROXY_SHA256)"; exit 1; }
+	@chmod +x $@.tmp
+	@mv $@.tmp $@
+
 $(RENODE_PORTABLE_BIN):
 	@mkdir -p $(RENODE_DOWNLOADS)
 	@curl -fL --retry 3 -o $(RENODE_DOWNLOADS)/renode.tar.gz \
@@ -84,4 +100,12 @@ renode-boot: renode-create-flash-image renode-create-efuse-image $(RENODE_ROM) $
 	    -e 'quit'
 	@echo "UART0: $(RENODE_UART0_LOG)"
 
-.PHONY: build-idf-project-renode renode-create-flash-image renode-create-efuse-image renode-boot
+# Run the Renode build in Renode until interrupted, its Ethernet on a gvproxy network: the firmware takes its address
+# by DHCP, the slot's host ports of api_tests/qemu_ports.py on 127.0.0.1 lead to its ports (the web interface at
+# HTTP_HOST_PORT). UART0 is shown and written to $(RENODE_UART0_LOG); see simulation/renode_run.py.
+renode-run: renode-create-flash-image renode-create-efuse-image $(RENODE_ROM) $(RENODE_BIN) $(GVPROXY)
+	@python3 simulation/renode_run.py --renode $(RENODE_BIN) --gvproxy $(GVPROXY) --rom $(RENODE_ROM) \
+	    --flash $(RENODE_FLASH_IMAGE) --efuse $(RENODE_EFUSE_IMAGE) --uart0 $(RENODE_UART0_LOG) --log $(RENODE_LOG) \
+	    --workdir $(RENODE_BUILD_DIR)
+
+.PHONY: build-idf-project-renode renode-create-flash-image renode-create-efuse-image renode-boot renode-run
