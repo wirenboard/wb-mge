@@ -11,3 +11,7 @@ phy: Network.EthernetPhysicalLayer @ emac 0
     Id1: 0x001C
     Id2: 0xC816
     BasicControl: 0x3100
+
+// Virtual time keeps pace with the host and does not catch up on it after a lag (the boot, load, a stall of the host):
+// the tests measure the device in host seconds and count on it lagging the host, never leading it
+pacer: WirenBoard.HostPacer @ none

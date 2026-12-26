@@ -1,12 +1,12 @@
 """E2E tests for Auth and Settings validation (AU-01..AU-04, ST-01..ST-06, H3)
 
-The three reboot tests (AU-01, AU-05, AU-06) require --qemu. They prove a reboot happened
-from the firmware's auth-init marker in build/qemu_test.log, and conftest opens that log
-only when it starts QEMU itself — so under the documented `--ip <port>` mode (an already
-running `make qemu-web`, no --qemu) the file is either absent or a stale leftover from an
+The three reboot tests (AU-01, AU-05, AU-06) require an emulator run (--qemu or --renode). They prove a reboot
+happened from the firmware's auth-init marker in the serial log (conftest.SERIAL_LOG_PATH), and conftest opens that
+log only when it starts the emulator itself — so under the documented `--ip <port>` mode (an already running
+emulator, neither flag) the file is either absent or a stale leftover from an
 earlier `make qemu-test`, whose size never grows. AU-01 binds its snapshot to the flag and
 warns when it is off; AU-05/AU-06 predate that and fail outright instead, which is why this
-file is QEMU-only in practice.
+file is emulator-only in practice.
 """
 
 import os
@@ -16,6 +16,7 @@ import warnings
 import pytest
 import requests
 
+import conftest
 from api_client import WBMGEAPI
 
 # Maximum number of concurrent sessions (ring buffer size in auth.c)
@@ -23,8 +24,8 @@ MAX_SESSIONS = 10
 
 
 def _qemu_serial_log_path():
-    """Path to the live QEMU serial capture written by conftest.py."""
-    return os.path.join(os.path.dirname(__file__), "..", "build", "qemu_test.log")
+    """The device's live serial log (conftest.SERIAL_LOG_PATH: QEMU's or Renode's)."""
+    return conftest.SERIAL_LOG_PATH
 
 
 def _serial_log_offset():
@@ -180,7 +181,7 @@ def _rearm_api_session(api, label, timeout=300):
 
 
 @pytest.mark.timeout(2400)
-def test_au01_session_preserved_after_sw_reboot(api, request):
+def test_au01_session_preserved_after_sw_reboot(api, is_qemu):
     """AU-01: Session cookie persists after POST /cmd reboot (SW reset uses RTC_NOINIT)."""
     # Save current session_id cookie before rebooting
     old_sid = api.session.cookies.get("session_id")
@@ -189,10 +190,10 @@ def test_au01_session_preserved_after_sw_reboot(api, request):
     # Trigger SW reboot. A lost reply is not evidence the reboot failed — written out once,
     # at the reboot in 14_test_reboot.py. The auth-init marker check below is what makes
     # that safe here; it is the ONLY thing in this test that proves a reboot happened.
-    # Bound to --qemu rather than to the log's existence: without the flag a stale log from
+    # Bound to an emulator run rather than to the log's existence: without one a stale log from
     # an earlier `make qemu-test` still stats fine, and an offset into a file nothing is
     # writing would make that check burn 600 s and then accuse a healthy device.
-    serial_offset = _serial_log_offset() if request.config.getoption("--qemu") else None
+    serial_offset = _serial_log_offset() if is_qemu else None
     try:
         api.execute_command("reboot")
     except requests.exceptions.RequestException as exc:

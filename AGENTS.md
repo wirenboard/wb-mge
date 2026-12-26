@@ -43,6 +43,8 @@ The `make qemu-test` target:
 4. Runs pytest with `--qemu` flag
 5. Kills QEMU after tests complete
 
+`make renode-test` runs the same suite in Renode (`renode.mk`, Linux x86_64), `PYTEST_ARGS` as above: it builds the Renode firmware and its flash and eFuse images, downloads the ROM, Renode and gvproxy into `.renode/`, and runs pytest with `--renode`, which starts the machine with `simulation/renode_run.py` and stops it after the tests. UART0 goes to `build/renode/uart0.log`, the JUnit report to `build/renode/test_report.xml`.
+
 `make qemu-coverage` builds an instrumented firmware, runs the suite (reboot tests excluded), pulls `.gcda` over `GET /gcov`, and writes a branch-coverage report to `build/qemu_coverage/index.html`.
 
 `make coverage-combined` merges the host unit-test tracefiles (`make coverage`) with the QEMU e2e tracefile (`make qemu-coverage`) into one report at `build/combined_coverage/index.html` (merge-only; line/function coverage is a union, branch coverage is not comparable across the two compilers and is indicative only).

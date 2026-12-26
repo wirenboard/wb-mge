@@ -585,6 +585,13 @@ make qemu-test
 make qemu-test PYTEST_ARGS="-k test_auth"
 ```
 
+Тот же набор в Renode (Linux x86_64; собирает прошивку для Renode, скачивает ROM, Renode и gvproxy в `.renode/`,
+запускает машину, запускает pytest с `--renode`, останавливает машину; `PYTEST_ARGS` работает так же):
+
+```bash
+make renode-test
+```
+
 Запуск QEMU с веб-интерфейсом на http://localhost:21000 (слот портов 0; порты текущего слота
 выводит `make qemu-ports`, подробнее в `README_QEMU.md`):
 

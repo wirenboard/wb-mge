@@ -21,6 +21,7 @@ import time
 import pytest
 import requests
 
+import conftest
 from io_bus_helpers import IoBus
 
 pytestmark = pytest.mark.qemu
@@ -186,8 +187,8 @@ _DISARMED_MARKER = "DETECTOR-DISARMED"
 
 
 def _qemu_serial_log_path():
-    """Path to the live QEMU serial capture (QEMU_LOG_PATH in conftest.py)."""
-    return os.path.join(os.path.dirname(__file__), "..", "build", "qemu_test.log")
+    """The device's live serial log (conftest.SERIAL_LOG_PATH: QEMU's or Renode's)."""
+    return conftest.SERIAL_LOG_PATH
 
 
 def _serial_log_offset():

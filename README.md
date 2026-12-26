@@ -574,6 +574,13 @@ Filter tests by name:
 make qemu-test PYTEST_ARGS="-k test_auth"
 ```
 
+Run the same suite in Renode (Linux x86_64; builds the Renode firmware, downloads the ROM, Renode and gvproxy into
+`.renode/`, boots the machine, runs pytest with `--renode`, stops the machine; `PYTEST_ARGS` works the same way):
+
+```bash
+make renode-test
+```
+
 Run QEMU with web UI at http://localhost:21000 (port slot 0; `make qemu-ports` prints the ports
 of the current slot, see `README_QEMU.md`):
 

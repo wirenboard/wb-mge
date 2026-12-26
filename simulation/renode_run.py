@@ -3,8 +3,9 @@
 gvproxy (containers/gvisor-tap-vsock) is a user-mode network stack: the machine reaches it through gvproxy's QEMU
 socket (simulation/network.resc), the firmware takes its address from gvproxy's DHCP server, and gvproxy forwards the
 slot's host ports of api_tests/qemu_ports.py on 127.0.0.1 to the firmware's ports, as the hostfwd rules of the QEMU run
-do. It needs no TAP device and no privileges. Renode keeps its default time flow: virtual time advances with the
-instructions the core executes, and while the core waits for an interrupt it does not run ahead of the host clock.
+do. It needs no TAP device and no privileges. Virtual time advances with the instructions the core executes, while
+the core waits for an interrupt it does not run ahead of the host clock, and after a lag it does not run faster than
+the host to make the lag up (HostPacer, simulation/mge.repl).
 UART0 is shown here as the firmware writes it. Ctrl-C, SIGTERM and SIGHUP stop Renode first, then gvproxy; if this
 script dies without stopping them (SIGKILL), the kernel sends both SIGTERM. Linux only, as the downloads of renode.mk.
 """

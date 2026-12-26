@@ -100,12 +100,33 @@ renode-boot: renode-create-flash-image renode-create-efuse-image $(RENODE_ROM) $
 	    -e 'quit'
 	@echo "UART0: $(RENODE_UART0_LOG)"
 
-# Run the Renode build in Renode until interrupted, its Ethernet on a gvproxy network: the firmware takes its address
-# by DHCP, the slot's host ports of api_tests/qemu_ports.py on 127.0.0.1 lead to its ports (the web interface at
-# HTTP_HOST_PORT). UART0 is shown and written to $(RENODE_UART0_LOG); see simulation/renode_run.py.
-renode-run: renode-create-flash-image renode-create-efuse-image $(RENODE_ROM) $(RENODE_BIN) $(GVPROXY)
-	@python3 simulation/renode_run.py --renode $(RENODE_BIN) --gvproxy $(GVPROXY) --rom $(RENODE_ROM) \
-	    --flash $(RENODE_FLASH_IMAGE) --efuse $(RENODE_EFUSE_IMAGE) --uart0 $(RENODE_UART0_LOG) --log $(RENODE_LOG) \
-	    --workdir $(RENODE_BUILD_DIR)
+# What the machine runs from: the images of the Renode build, the ROM, Renode and gvproxy
+renode-prepare: renode-create-flash-image renode-create-efuse-image $(RENODE_ROM) $(RENODE_BIN) $(GVPROXY)
 
-.PHONY: build-idf-project-renode renode-create-flash-image renode-create-efuse-image renode-boot renode-run
+# The command that runs the Renode build in Renode until it is stopped, its Ethernet on a gvproxy network: the firmware
+# takes its address by DHCP, the slot's host ports of api_tests/qemu_ports.py on 127.0.0.1 lead to its ports (the web
+# interface at HTTP_HOST_PORT). UART0 is shown and written to $(RENODE_UART0_LOG); see simulation/renode_run.py.
+# renode-run runs it; api_tests/conftest.py (--renode) reads it from renode-run-command and runs it itself.
+RENODE_RUN_COMMAND = python3 $(CURDIR)/simulation/renode_run.py --renode $(RENODE_BIN) --gvproxy $(GVPROXY) \
+    --rom $(RENODE_ROM) --flash $(RENODE_FLASH_IMAGE) --efuse $(RENODE_EFUSE_IMAGE) --uart0 $(RENODE_UART0_LOG) \
+    --log $(RENODE_LOG) --workdir $(CURDIR)/$(RENODE_BUILD_DIR)
+
+renode-run: renode-prepare
+	@$(RENODE_RUN_COMMAND)
+
+renode-run-command:
+	@echo '$(RENODE_RUN_COMMAND)'
+
+# Run the API tests (api_tests/) against the Renode build in Renode, as qemu-test runs them against QEMU: one machine
+# for the session, which conftest starts with renode-run-command and stops at the end (--renode). PYTEST_ARGS reaches
+# pytest. It holds the same lock on this working tree as qemu-test, for the build and the run: one e2e run per tree,
+# whichever emulator. The JUnit report: $(RENODE_BUILD_DIR)/test_report.xml.
+renode-test:
+	$(call run_locked,$(MAKE) --no-print-directory renode-test-locked)
+
+renode-test-locked: renode-prepare
+	cd api_tests && $(PYTEST_PYTHON) -m pytest --renode --renode-skip-build \
+	    --junitxml=$(CURDIR)/$(RENODE_BUILD_DIR)/test_report.xml $(PYTEST_ARGS)
+
+.PHONY: build-idf-project-renode renode-create-flash-image renode-create-efuse-image renode-boot renode-prepare \
+    renode-run renode-run-command renode-test renode-test-locked

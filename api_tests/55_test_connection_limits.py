@@ -18,8 +18,9 @@ import time
 
 import pytest
 
+import conftest
 import qemu_ports
-from conftest import QEMU_LOG_PATH, build_gateway_fixture
+from conftest import build_gateway_fixture
 from modbus_helpers import closed_by_server
 
 WEB_SLOTS = 12                  # HTTP_SERVER_MAX_OPEN_SOCKETS in http_server.h
@@ -156,11 +157,12 @@ def test_gateway_ports_and_cache_server_share_a_pool_of_clients(
 
 
 def _firmware_log_size():
-    return QEMU_LOG_PATH.stat().st_size if QEMU_LOG_PATH.is_file() else 0
+    log = conftest.SERIAL_LOG_PATH
+    return log.stat().st_size if log.is_file() else 0
 
 
 def _firmware_log_since(offset):
-    with open(QEMU_LOG_PATH, "rb") as log:
+    with open(conftest.SERIAL_LOG_PATH, "rb") as log:
         log.seek(offset)
         return log.read().decode(errors="replace")
 

@@ -7,10 +7,12 @@ import warnings
 import pytest
 import requests
 
+import conftest
+
 
 def _serial_log_path():
-    """Path to the live QEMU serial capture written by conftest (build/qemu_test.log)."""
-    return os.path.join(os.path.dirname(__file__), "..", "build", "qemu_test.log")
+    """The device's live serial log (conftest.SERIAL_LOG_PATH: QEMU's or Renode's)."""
+    return conftest.SERIAL_LOG_PATH
 
 
 def _serial_log_offset():
@@ -74,7 +76,7 @@ def _reboot_serial_evidence(offset, read_timeout=10.0):
 
 
 @pytest.mark.timeout(2400)
-def test_reboot(api, request):
+def test_reboot(api, is_qemu):
     """Reboot: verify uptime resets and custom settings survive"""
     # Allow previous tests' teardown activity to settle before making requests
     time.sleep(1)
@@ -140,7 +142,7 @@ def test_reboot(api, request):
     # --- reboot ---
     # Snapshot the serial log before the POST; the reset-origin check after the reboot scans
     # only what was written past this point.
-    serial_offset = _serial_log_offset() if request.config.getoption("--qemu") else None
+    serial_offset = _serial_log_offset() if is_qemu else None
 
     # A missing reply is not evidence the reboot failed. reboot_task (cmd_handler.c) gives
     # httpd 100 ms to flush the 200 before esp_restart() in the QEMU build — hardware waits
@@ -165,7 +167,7 @@ def test_reboot(api, request):
         warnings.warn(
             f"test_reboot: no reply to POST /cmd reboot ({type(exc).__name__}: {exc}); "
             f"treating the device as resetting — confirmed below by uptime "
-            f"(and, under --qemu, by serial).",
+            f"(and, in an emulator run, by serial).",
             stacklevel=1,
         )
     else:
@@ -220,7 +222,7 @@ def test_reboot(api, request):
         if evidence is None:
             # Log unreadable or truncated — infrastructure, not evidence about the firmware.
             warnings.warn(
-                "test_reboot: build/qemu_test.log became unreadable, or was truncated by a "
+                f"test_reboot: {_serial_log_path()} became unreadable, or was truncated by a "
                 "second run in this tree, so the reset-origin check was skipped; a panic in "
                 "the /cmd handler would go unnoticed.",
                 stacklevel=1,
@@ -232,9 +234,9 @@ def test_reboot(api, request):
                 f"or WDT inside the /cmd handler looks like this){evidence_note}"
             )
             print("✓ Serial confirms the reset came from the reboot command")
-    elif request.config.getoption("--qemu"):
+    elif is_qemu:
         warnings.warn(
-            "test_reboot: build/qemu_test.log could not be read before the reboot, so the "
+            f"test_reboot: {_serial_log_path()} could not be read before the reboot, so the "
             "reset-origin check was skipped; a panic in the /cmd handler would go unnoticed.",
             stacklevel=1,
         )

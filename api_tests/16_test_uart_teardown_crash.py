@@ -25,12 +25,12 @@ Run this test alone:
 import json
 import threading
 import time
-from pathlib import Path
 
 import pytest
 import websocket
 from urllib.parse import urlparse
 
+import conftest
 import qemu_ports
 
 
@@ -47,7 +47,7 @@ def _baseline(api):
     resp = api.set_port_mode(1, "tcp_bridge")
     assert resp.status_code == 200, f"_baseline: set_port_mode(1, tcp_bridge) failed: {resp.status_code} {resp.text}"
 
-# Crash signatures in the QEMU log. Cover the full class of teardown crashes:
+# Crash signatures in the serial log. Cover the full class of teardown crashes:
 #   bug 01 (Unhandled interrupt), 04 (Cache disabled), 05 (PC=0 NULL-ISR),
 #   06 (stack overflow), plus any Guru/Load/StoreProhibited panics.
 CRASH_MARKERS = [
@@ -136,32 +136,32 @@ def test_uart_teardown_no_crash(api, is_qemu):
         )
         print(f"OK: server survived {TOGGLES} UART teardowns")
 
-        # Secondary check: QEMU log must not contain any crash markers.
+        # Secondary check: the serial log must not contain any crash markers.
         # Catches cache panic (bug 04), stack overflow (06), Unhandled interrupt (01),
         # NULL-ISR (05) even if the server managed to recover before we noticed.
         #
-        # Under --qemu a MISSING log is a hard failure, not a printed warning. conftest
-        # creates this file before it starts QEMU and holds an exclusive lock on the
-        # working tree for the whole session (conftest._acquire_tree_lock), so under
-        # --qemu the file cannot legitimately be absent — if it is, this check silently
-        # covered nothing and the test would report PASS on the strength of the liveness
-        # loop alone. Without --qemu the device is whatever --ip points at and there is no
-        # local QEMU log to read, which is a genuine skip.
-        qemu_log = Path(__file__).resolve().parent.parent / "build" / "qemu_test.log"
-        if qemu_log.is_file():
-            text = qemu_log.read_text(errors="replace")
+        # Under --qemu or --renode a MISSING log is a hard failure, not a printed warning.
+        # conftest has the emulator write this file and holds an exclusive lock on the
+        # working tree for the whole session (conftest._acquire_tree_lock), so in an
+        # emulator run the file cannot legitimately be absent — if it is, this check
+        # silently covered nothing and the test would report PASS on the strength of the
+        # liveness loop alone. Without an emulator the device is whatever --ip points at
+        # and there is no local serial log to read, which is a genuine skip.
+        serial_log = conftest.SERIAL_LOG_PATH
+        if serial_log.is_file():
+            text = serial_log.read_text(errors="replace")
             hits = sorted({m for m in CRASH_MARKERS if m in text})
-            assert not hits, f"QEMU log contains crash markers: {hits}"
-            print("OK: QEMU log is clean — no panics, crashes, or overflows")
+            assert not hits, f"serial log {serial_log} contains crash markers: {hits}"
+            print("OK: serial log is clean — no panics, crashes, or overflows")
         elif is_qemu:
             pytest.fail(
-                f"QEMU log not found ({qemu_log}) under --qemu: conftest opens it before "
-                "launching QEMU, so its absence means the crash-marker check ran against "
+                f"serial log not found ({serial_log}) in an emulator run: conftest has the "
+                "emulator write it, so its absence means the crash-marker check ran against "
                 "nothing. Do not read this run's PASS as evidence of no firmware crash."
             )
         else:
-            print(f"  [WARN] QEMU log not found ({qemu_log}), log check skipped "
-                  "(no --qemu: the device under test is remote, so there is no local log)")
+            print(f"  [WARN] serial log not found ({serial_log}), log check skipped "
+                  "(no --qemu or --renode: the device under test is remote, so there is no local log)")
 
     finally:
         stop_evt.set()
