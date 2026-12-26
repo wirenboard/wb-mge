@@ -39,3 +39,8 @@ esp_err_t http_server_deinit(void);
 uint16_t http_server_get_port(void);
 
 bool http_server_check_settings_changed(void);
+
+// Run work(arg) in the web server's own task, between two requests: after the handler of the request being
+// handled now has returned, and with no request handled while it runs. The handler's reply has been handed to
+// lwIP by then, not necessarily sent. ESP_ERR_INVALID_STATE when the server is not running.
+esp_err_t http_server_queue_work(void (*work)(void *arg), void *arg);

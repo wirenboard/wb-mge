@@ -1,3 +1,5 @@
+#include <stdlib.h>
+
 #include "esp_log.h"
 #include "esp_bit_defs.h"
 #include "freertos/FreeRTOS.h"
@@ -200,6 +202,75 @@ static void http_server_acquire(uint16_t released_port)
 }
 
 
+// The Ethernet and Wi-Fi settings one run of settings_update_task() took from NVS, for
+// settings_update_apply_network() to put on the interfaces.
+typedef struct {
+    network_eth_apply_t *eth;                                   // NULL: Ethernet is left as it is
+    network_wifi_apply_t *wifi;                                 // NULL: Wi-Fi is left as it is
+} settings_update_network_t;
+
+
+static void settings_update_apply_network(settings_update_network_t *network)
+{
+    if (network->eth != NULL) {
+        ESP_LOGD(TAG, "Applying new settings to Ethernet");
+        network_apply_eth_settings(network->eth);
+    }
+    if (network->wifi != NULL) {
+        ESP_LOGD(TAG, "Applying new settings to WiFi");
+        network_apply_wifi_settings(network->wifi);
+    }
+    free(network);
+}
+
+
+// Queued to the web server's task by settings_update_network(); runs there between two requests.
+static void settings_update_network_work(void *arg)
+{
+    // The handler of the request before this work has returned, but the end of its reply may still sit in
+    // lwIP: the web server writes the status line, the headers and the body separately and without
+    // TCP_NODELAY, so lwIP holds the last segment until the client acknowledges the one before, and a client
+    // may delay that acknowledgement (up to 40 ms on Linux, 200 ms on Windows). The restart aborts the
+    // connection with whatever it has not sent yet. The wait gives that end time to leave. The web server
+    // answers nothing meanwhile; a request that arrives during the wait is cut off by the restart anyway.
+    vTaskDelay(pdMS_TO_TICKS(HTTP_NETWORK_UPDATE_DELAY_MS));
+    settings_update_apply_network((settings_update_network_t *)arg);
+}
+
+
+static void settings_update_network(uint32_t flags)
+{
+    settings_update_network_t *network = calloc(1, sizeof(*network));
+    if (network == NULL) {
+        ESP_LOGE(TAG, "No memory to apply the new network settings");
+        return;
+    }
+
+    // Committed here, not when the restart runs: the next settings write compares NVS against the settings
+    // in force, and it can come before the web server gets to the restart. Compared against the old ones, it
+    // would find this write's change again and restart the interface a second time.
+    if (flags & ETHERNET_FLAG) {
+        network_commit_eth_settings(&network->eth);
+    }
+    if (flags & WIFI_FLAG) {
+        network_commit_wifi_settings(&network->wifi);
+    }
+    if ((network->eth == NULL) && (network->wifi == NULL)) {
+        free(network);
+        return;
+    }
+
+    // Restarting an interface drops its IP address, and lwIP aborts every TCP connection over it, a reply not
+    // yet sent with it. Done here, the restart can fall in the middle of any request the web server is
+    // handling: the next settings write, for one, waits in the server's task for this task to finish.
+    // Queued, it runs in the server's task between two requests. Without a web server there is no reply to
+    // wait for, and the restart runs here.
+    if (http_server_queue_work(settings_update_network_work, network) != ESP_OK) {
+        settings_update_apply_network(network);
+    }
+}
+
+
 static void settings_update_task(void *arg)
 {
     uint32_t flags = (uint32_t)(uintptr_t)arg;
@@ -283,14 +354,8 @@ static void settings_update_task(void *arg)
         network_update_mdns_settings();
     }
 
-    if (flags & ETHERNET_FLAG) {
-        ESP_LOGD(TAG, "Applying new settings to Ethernet");
-        network_update_eth_settings();
-    }
-
-    if (flags & WIFI_FLAG) {
-        ESP_LOGD(TAG, "Applying new settings to WiFi");
-        network_update_wifi_settings();
+    if (flags & (ETHERNET_FLAG | WIFI_FLAG)) {
+        settings_update_network(flags);
     }
 
     ESP_LOGI(TAG, "Settings update task finished");

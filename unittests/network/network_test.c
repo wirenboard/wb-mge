@@ -20,6 +20,12 @@
 #include "sys_info_mock.h"
 #include "wifi_apsta_mock.h"
 
+// mocks/esp_idf.c: what the last ethernet_set_ip_hostname() was given.
+extern int mock_ethernet_set_ip_hostname_called;
+extern bool mock_ethernet_set_ip_hostname_static;
+extern char mock_ethernet_set_ip_hostname_hostname[];
+void mock_esp_idf_reset(void);
+
 
 // A complete, valid WiFi + Ethernet configuration. network.c treats a missing key as a read
 // failure and abandons the whole comparison, so every key it touches has to be present
@@ -87,6 +93,19 @@ static void clear_perm_disable_without_reboot(void)
 }
 
 
+// Commit and apply in one go, the way the settings update task runs them when there is no web
+// server to hand the apply to.
+static esp_err_t update_wifi(void)
+{
+    network_wifi_apply_t *apply = NULL;
+    esp_err_t ret = network_commit_wifi_settings(&apply);
+    if ((ret != ESP_OK) || (apply == NULL)) {
+        return ret;
+    }
+    return network_apply_wifi_settings(apply);
+}
+
+
 void setUp(void)
 {
     // Two globals outlive a test and both have to go back to their boot state: network.c
@@ -97,6 +116,7 @@ void setUp(void)
     mock_sys_info_reset();
     mock_setting_items_reset();
     mock_wifi_apsta_reset();
+    mock_esp_idf_reset();
     seed_settings();
 }
 
@@ -151,7 +171,7 @@ void test_network_wifi_not_applicable_when_disabled_at_runtime(void)
     TEST_ASSERT_FALSE(network_wifi_settings_applicable());
     TEST_ASSERT_FALSE(network_check_wifi_settings_changed());
 
-    esp_err_t ret = network_update_wifi_settings();
+    esp_err_t ret = update_wifi();
     TEST_ASSERT_EQUAL_MESSAGE(0, mock_wifi_set_apsta_config_called,
                               "a radio that is being switched off must not be reconfigured");
     TEST_ASSERT_EQUAL(ESP_OK, ret);
@@ -200,7 +220,7 @@ void test_network_check_wifi_change_on_initialized_radio(void)
 }
 
 
-// ── network_update_wifi_settings() ───────────────────────────────────────────
+// ── network_commit_wifi_settings() / network_apply_wifi_settings() ───────────
 
 void test_network_update_wifi_skipped_while_radio_is_down(void)
 {
@@ -210,7 +230,9 @@ void test_network_update_wifi_skipped_while_radio_is_down(void)
     clear_perm_disable_without_reboot();
     mock_setting_items_set(KEY_AP_SSID, "WirenBoard-Renamed");
 
-    esp_err_t ret = network_update_wifi_settings();
+    network_wifi_apply_t *apply = NULL;
+    esp_err_t ret = network_commit_wifi_settings(&apply);
+    TEST_ASSERT_NULL_MESSAGE(apply, "a radio that is down gets nothing to apply");
     TEST_ASSERT_EQUAL_MESSAGE(0, mock_wifi_set_apsta_config_called,
                               "an uninitialized radio must not be configured at all: it answers "
                               "ESP_ERR_NOT_ALLOWED, which was reported as a hard error");
@@ -225,7 +247,7 @@ void test_network_update_wifi_skipped_when_permanently_disabled(void)
     boot_with_wifi_disabled();
     mock_setting_items_set(KEY_AP_SSID, "WirenBoard-Renamed");
 
-    esp_err_t ret = network_update_wifi_settings();
+    esp_err_t ret = update_wifi();
     TEST_ASSERT_EQUAL(0, mock_wifi_set_apsta_config_called);
     TEST_ASSERT_EQUAL(ESP_OK, ret);
 }
@@ -237,7 +259,7 @@ void test_network_update_wifi_applied_on_initialized_radio(void)
     boot_with_wifi_enabled();
     mock_setting_items_set(KEY_AP_SSID, "WirenBoard-Renamed");
 
-    TEST_ASSERT_EQUAL(ESP_OK, network_update_wifi_settings());
+    TEST_ASSERT_EQUAL(ESP_OK, update_wifi());
     TEST_ASSERT_EQUAL(1, mock_wifi_set_apsta_config_called);
 
     TEST_ASSERT_FALSE_MESSAGE(network_check_wifi_settings_changed(),
@@ -254,9 +276,102 @@ void test_network_update_wifi_reports_genuine_failure(void)
     mock_setting_items_set(KEY_AP_SSID, "WirenBoard-Renamed");
     mock_wifi_set_apsta_config_return_value = ESP_FAIL;
 
-    esp_err_t ret = network_update_wifi_settings();
+    esp_err_t ret = update_wifi();
     TEST_ASSERT_EQUAL(1, mock_wifi_set_apsta_config_called);
     TEST_ASSERT_EQUAL_MESSAGE(ESP_FAIL, ret, "a radio that refuses its configuration is a real failure");
+}
+
+// The settings update task commits, and the web server's task applies later. The next settings
+// write can come in between, and must compare against the committed settings already.
+void test_network_commit_wifi_makes_the_settings_current_before_the_apply(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test network - committed WiFi settings are the baseline at once");
+
+    boot_with_wifi_enabled();
+    mock_setting_items_set(KEY_AP_SSID, "WirenBoard-Renamed");
+
+    network_wifi_apply_t *apply = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, network_commit_wifi_settings(&apply));
+    TEST_ASSERT_NOT_NULL(apply);
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_wifi_set_apsta_config_called, "the commit must not touch the radio");
+    TEST_ASSERT_FALSE_MESSAGE(network_check_wifi_settings_changed(),
+                              "the committed settings must be the baseline before they are applied");
+
+    TEST_ASSERT_EQUAL(ESP_OK, network_apply_wifi_settings(apply));
+    TEST_ASSERT_EQUAL(1, mock_wifi_set_apsta_config_called);
+}
+
+// Committed settings the radio refused are in force on paper only: the next check reports them
+// as changed, so the next settings write tries them again.
+void test_network_refused_wifi_settings_are_tried_again(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test network - WiFi settings the radio refused are tried again");
+
+    boot_with_wifi_enabled();
+    mock_setting_items_set(KEY_AP_SSID, "WirenBoard-Renamed");
+    mock_wifi_set_apsta_config_return_value = ESP_FAIL;
+
+    TEST_ASSERT_EQUAL(ESP_FAIL, update_wifi());
+    TEST_ASSERT_TRUE_MESSAGE(network_check_wifi_settings_changed(),
+                             "refused settings must count as changed");
+
+    mock_wifi_set_apsta_config_return_value = ESP_OK;
+    TEST_ASSERT_EQUAL(ESP_OK, update_wifi());
+    TEST_ASSERT_FALSE_MESSAGE(network_check_wifi_settings_changed(),
+                              "settings the radio took are the baseline");
+}
+
+// Two writes can both commit before the web server's task applies the first. When the radio refuses the first
+// apply and takes the second, the settings in force are the second write's, and nothing is left to try again.
+void test_network_wifi_apply_taken_after_a_refused_one_leaves_nothing_to_retry(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test network - a taken apply after a refused one leaves no retry");
+
+    boot_with_wifi_enabled();
+    mock_setting_items_set(KEY_AP_SSID, "WirenBoard-Renamed");
+    network_wifi_apply_t *first = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, network_commit_wifi_settings(&first));
+    TEST_ASSERT_NOT_NULL(first);
+
+    mock_setting_items_set(KEY_AP_SSID, "WirenBoard-Renamed-Again");
+    network_wifi_apply_t *second = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, network_commit_wifi_settings(&second));
+    TEST_ASSERT_NOT_NULL(second);
+
+    mock_wifi_set_apsta_config_return_value = ESP_FAIL;
+    TEST_ASSERT_EQUAL(ESP_FAIL, network_apply_wifi_settings(first));
+    mock_wifi_set_apsta_config_return_value = ESP_OK;
+    TEST_ASSERT_EQUAL(ESP_OK, network_apply_wifi_settings(second));
+
+    TEST_ASSERT_FALSE_MESSAGE(network_check_wifi_settings_changed(),
+                              "the settings the radio took last are in force");
+}
+
+
+// ── network_commit_eth_settings() / network_apply_eth_settings() ────────────
+
+void test_network_commit_eth_makes_the_settings_current_before_the_apply(void)
+{
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test network - committed Ethernet settings are the baseline at once");
+
+    boot_with_wifi_enabled();
+    TEST_ASSERT_FALSE_MESSAGE(network_check_eth_settings_changed(), "nothing was written since the boot");
+
+    mock_setting_items_set_bool(KEY_ETH_DHCPC, false);
+    TEST_ASSERT_TRUE(network_check_eth_settings_changed());
+
+    network_eth_apply_t *apply = NULL;
+    TEST_ASSERT_EQUAL(ESP_OK, network_commit_eth_settings(&apply));
+    TEST_ASSERT_NOT_NULL(apply);
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_ethernet_set_ip_hostname_called, "the commit must not restart Ethernet");
+    TEST_ASSERT_FALSE_MESSAGE(network_check_eth_settings_changed(),
+                              "the committed settings must be the baseline before they are applied");
+
+    TEST_ASSERT_EQUAL(ESP_OK, network_apply_eth_settings(apply));
+    TEST_ASSERT_EQUAL(1, mock_ethernet_set_ip_hostname_called);
+    TEST_ASSERT_TRUE_MESSAGE(mock_ethernet_set_ip_hostname_static,
+                             "a device without the DHCP client is given its static address");
+    TEST_ASSERT_EQUAL_STRING("wb-mge-test", mock_ethernet_set_ip_hostname_hostname);
 }
 
 
@@ -277,6 +392,11 @@ int main(void)
     RUN_TEST(test_network_update_wifi_skipped_when_permanently_disabled);
     RUN_TEST(test_network_update_wifi_applied_on_initialized_radio);
     RUN_TEST(test_network_update_wifi_reports_genuine_failure);
+    RUN_TEST(test_network_commit_wifi_makes_the_settings_current_before_the_apply);
+    RUN_TEST(test_network_refused_wifi_settings_are_tried_again);
+    RUN_TEST(test_network_wifi_apply_taken_after_a_refused_one_leaves_nothing_to_retry);
+
+    RUN_TEST(test_network_commit_eth_makes_the_settings_current_before_the_apply);
 
     return UNITY_END();
 }
