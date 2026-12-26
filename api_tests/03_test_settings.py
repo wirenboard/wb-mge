@@ -9,6 +9,24 @@ from api_client import WBMGEAPI
 
 FACTORY_AP_PASS_SOURCES = ("efuse", "mac")
 
+# The static Ethernet address test_settings writes to a device that has no Ethernet address of its own to keep.
+STATIC_ETHERNET = {"ip_static": "192.168.1.100", "mask_static": "255.255.255.0", "gw_static": "192.168.1.1"}
+
+
+def _static_ethernet(api):
+    """The static Ethernet address test_settings writes: the one the device has now, from /info.
+
+    The device applies the write, so with any other address it would leave the network the test reaches it on
+    (in Renode, gvproxy forwards the test's ports to the address its DHCP server gave the device). A device with
+    no Ethernet address gets STATIC_ETHERNET.
+    """
+    response = api.get_info()
+    assert response.status_code == 200, f"GET /info failed: {response.status_code} {response.text}"
+    ethernet = response.json()["ethernet"]
+    if ethernet.get("ip") in (None, "", "0.0.0.0"):
+        return STATIC_ETHERNET
+    return {"ip_static": ethernet["ip"], "mask_static": ethernet["mask"], "gw_static": ethernet["gw"]}
+
 
 def _restorable(settings):
     """Settings as POST /settings has to receive them to bring back the state they were read in.
@@ -44,6 +62,7 @@ def _restore(api, snapshot):
 
 def test_settings(api):
     """Settings test"""
+    static_ethernet = _static_ethernet(api)
     response = api.get_settings()
     assert response.status_code == 200
     original_settings = response.json()
@@ -172,9 +191,7 @@ def test_settings(api):
         },
         "ethernet": {
             "dhcpc": not original_settings["ethernet"]["dhcpc"],
-            "ip_static": "192.168.1.100",
-            "mask_static": "255.255.255.0",
-            "gw_static": "192.168.1.1"
+            **static_ethernet,
         },
         "rs485_1": {
             "term": not original_settings["rs485_1"]["term"],

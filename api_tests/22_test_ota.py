@@ -120,6 +120,28 @@ def _serial_log_offset():
 # firmware constants instead of inferring them from elapsed time.
 _STALL_RETRY_RE = re.compile(r"\((\d+)\) ota_handler: Network timeout (\d+)/(\d+)")
 _STALL_GIVEUP_RE = re.compile(r"\((\d+)\) ota_handler: OTA upload stalled:")
+_UPLOAD_STARTED = "ota_handler: OTA update started"
+UPLOAD_START_TIMEOUT_S = 60
+
+
+def _wait_for_upload_handler(offset, timeout=UPLOAD_START_TIMEOUT_S):
+    """Wait until the serial written since `offset` shows the OTA handler running the upload.
+
+    From that line on the web server is inside the handler and answers nothing else until it
+    returns. Before it, a request on another connection can still be taken first. Returns
+    whether the line came within `timeout` host seconds.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with open(_qemu_serial_log_path(), "r", errors="replace") as fh:
+                fh.seek(offset)
+                if _UPLOAD_STARTED in fh.read():
+                    return True
+        except OSError:
+            pass
+        time.sleep(0.1)
+    return False
 
 
 def _stall_serial_evidence(offset, read_timeout=10.0):
@@ -439,6 +461,14 @@ def test_ota_client_vanishes_without_closing_socket(api, firmware_bytes, is_qemu
         sock.sendall(request)
         # From here on the client is "gone": the socket stays open and silent.
         stall_start = time.monotonic()
+        # The web server takes whichever request it sees first, and the /info below, over a
+        # connection of its own, can overtake the upload; answered first, it proves nothing.
+        # It goes once the handler runs the upload.
+        if serial_offset is not None:
+            assert _wait_for_upload_handler(serial_offset), (
+                f"the guest never logged '{_UPLOAD_STARTED}' within {UPLOAD_START_TIMEOUT_S}s "
+                f"of the upload: the OTA handler did not take it"
+            )
 
         # A separate connection, because the stalled one is the one under test. The
         # request is queued behind the OTA handler and can only be served once that

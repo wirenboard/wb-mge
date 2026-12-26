@@ -1,8 +1,13 @@
 """WB-MGE HTTP API client"""
 
+import json
+import math
 import time
+import weakref
+from urllib.parse import urlsplit, urlunsplit
 
 import requests
+import requests.adapters
 
 import qemu_ports
 
@@ -14,6 +19,156 @@ import qemu_ports
 # client. It carries no other contract — in particular, the poll's budget is deliberately
 # LARGER than this timeout, and why that is safe is stated once, in that poll's docstring.
 SNIFFER_STATUS_TIMEOUT_S = 10
+
+
+# A settings write that changes the hostname or the Ethernet settings makes the device restart its Ethernet, and a
+# factory reset does when it changes them: the device answers the write, applies it about a second later, then waits
+# another second for the reply to leave (main/settings_update.c) and restarts. The interface is down for about 1.6 s
+# of the device's time then, and lwIP aborts every TCP connection over it: a request made in that window, or one
+# sent on a keep-alive connection from before it, is cut off. Every client of the suite — WBMGEAPI and the plain
+# requests sessions of the tests alike — goes through HTTPAdapter.send(), so the client waits that restart out there,
+# right after the write, before anything else is sent: _send_waiting_out_network_restarts() below.
+#
+# The restart starts 2 s of the device's time after the write. An answer to GET /uptime, which counts whole seconds,
+# RESTART_SETTLE_S above the one read right after the write comes more than 3 s after the write, so after the
+# restart started, and the device answers nothing between that start and getting its address back. Counted on the
+# device's clock, as an emulator's seconds are longer than the host's.
+RESTART_SETTLE_S = 4
+# Host seconds the device may take to answer again after a restart: a slow emulator stretches the device's seconds.
+RESTART_TIMEOUT_S = 300
+_RESTART_POLL_S = 0.25
+
+_adapter_send = requests.adapters.HTTPAdapter.send
+_adapters_in_use = weakref.WeakSet()
+
+
+def _json_body(request):
+    body = request.body
+    if not body:
+        return None
+    try:
+        return json.loads(body)
+    except (TypeError, ValueError):
+        return None
+
+
+def _may_restart_the_network(request):
+    """POST /settings with a hostname or Ethernet settings, or the factory reset"""
+    if request.method != "POST":
+        return False
+    path = urlsplit(request.url).path
+    body = _json_body(request)
+    if not isinstance(body, dict):
+        return False
+    if path == "/settings":
+        return ("hostname" in body) or ("ethernet" in body)
+    if path == "/cmd":
+        return body.get("cmd") == "set_default_settings"
+    return False
+
+
+def _device_get(adapter, request, path, timeout):
+    """GET path on the device the request went to, with its cookie, past the waiting below; None if cut off."""
+    scheme, netloc = urlsplit(request.url)[:2]
+    headers = {"Connection": "close", "Accept-Encoding": "identity"}
+    cookie = request.headers.get("Cookie")
+    if cookie:
+        headers["Cookie"] = cookie
+    prepared = requests.Request("GET", urlunsplit((scheme, netloc, path, "", "")), headers=headers).prepare()
+    try:
+        response = _adapter_send(adapter, prepared, timeout=timeout)
+        response.content
+    except requests.exceptions.RequestException:
+        return None
+    return response
+
+
+def _network_identity(adapter, request):
+    """What decides whether the device restarts its Ethernet (network_check_eth_settings_changed()), from
+    GET /settings; None when it cannot be read."""
+    response = _device_get(adapter, request, "/settings", timeout=30)
+    if (response is None) or (response.status_code != 200):
+        return None
+    settings = response.json()
+    ethernet = settings.get("ethernet") or {}
+    identity = [settings.get("hostname"), ethernet.get("dhcpc"), settings.get("web_port")]
+    if ethernet.get("dhcpc") is False:
+        identity += [ethernet.get("ip_static"), ethernet.get("mask_static"), ethernet.get("gw_static")]
+    return tuple(identity)
+
+
+def _uptime_seconds(data):
+    """Seconds of a GET /uptime answer"""
+    return ((data["days"] * 24 + data["hours"]) * 60 + data["minutes"]) * 60 + data["seconds"]
+
+
+def _device_uptime(adapter, request):
+    """The device's uptime in seconds, None while it does not answer"""
+    response = _device_get(adapter, request, "/uptime", timeout=10)
+    if response is None:
+        return None
+    if response.status_code == 401:
+        raise RuntimeError(f"GET /uptime with the cookie of the settings write was refused: {response.text}")
+    if response.status_code != 200:
+        return None
+    return _uptime_seconds(response.json())
+
+
+def _wait_out_network_restart(adapter, request, uptime_at_write):
+    """Until the device answers RESTART_SETTLE_S of its seconds after its first answer following the write; then no
+    connection from before the restart is used again."""
+    deadline = time.monotonic() + RESTART_TIMEOUT_S
+    while True:
+        uptime = _device_uptime(adapter, request)
+        if uptime is not None:
+            if uptime_at_write is None:
+                # The GET right after the write was not answered: the first answer after the write is the reference,
+                # and RESTART_SETTLE_S above it is still past the start of the restart.
+                uptime_at_write = uptime
+            elif uptime < uptime_at_write:
+                raise RuntimeError(f"the device rebooted while it was to restart its Ethernet after "
+                                   f"{request.method} {request.url}: uptime {uptime} s, {uptime_at_write} s "
+                                   f"right after the write")
+            elif uptime >= uptime_at_write + RESTART_SETTLE_S:
+                break
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"the device did not answer again within {RESTART_TIMEOUT_S} s after a settings "
+                               f"write that restarts its Ethernet ({request.method} {request.url})")
+        time.sleep(_RESTART_POLL_S)
+    for in_use in list(_adapters_in_use):
+        in_use.poolmanager.clear()
+
+
+def _send_waiting_out_network_restarts(self, request, *args, **kwargs):
+    """HTTPAdapter.send() that, after a write which restarts the device's Ethernet, returns once the restart is over"""
+    _adapters_in_use.add(self)
+    if not _may_restart_the_network(request):
+        return _adapter_send(self, request, *args, **kwargs)
+    before = _network_identity(self, request)
+    body = _json_body(request)
+    if (before is not None) and ("web_port" in body) and (body["web_port"] != before[2]):
+        # The web server moves to another port with this write: nothing answers here to wait on
+        return _adapter_send(self, request, *args, **kwargs)
+    response = _adapter_send(self, request, *args, **kwargs)
+    # Read now: the restart may reset the connection with the reply still unread
+    response.content
+    if response.status_code != 200:
+        return response
+    if urlsplit(request.url).path == "/settings":
+        try:
+            applied = response.json().get("success") is True
+        except ValueError:
+            applied = False
+        if not applied:
+            return response
+    uptime_at_write = _device_uptime(self, request)
+    if (before is not None) and (_network_identity(self, request) == before):
+        return response
+    _wait_out_network_restart(self, request, uptime_at_write)
+    return response
+
+
+requests.adapters.HTTPAdapter.send = _send_waiting_out_network_restarts
 
 
 class _DelayedSession(requests.Session):
@@ -152,6 +307,35 @@ class WBMGEAPI:
     def get_uptime(self):
         """Get device uptime"""
         return self.session.get(f"{self.base_url}/uptime", timeout=10)
+
+    def uptime_seconds(self):
+        """The device's uptime in whole seconds, from GET /uptime"""
+        response = self.get_uptime()
+        assert response.status_code == 200, f"GET /uptime failed: {response.status_code} {response.text}"
+        return _uptime_seconds(response.json())
+
+    def device_time_passed(self, seconds):
+        """For a wait on what the device counts in its own time (a login lock, how long a button is held): a check
+        that is true once at least `seconds` of the device's time have passed since this call. An emulator's seconds
+        are longer than the host's. GET /uptime counts whole seconds, so the check comes true up to a second later;
+        while the device does not answer, it stays false."""
+        start = self.uptime_seconds()
+
+        def passed():
+            try:
+                response = self.get_uptime()
+            except requests.exceptions.RequestException:
+                return False
+            if response.status_code != 200:
+                return False
+            return _uptime_seconds(response.json()) >= start + math.ceil(seconds) + 1
+        return passed
+
+    def wait_device_seconds(self, seconds, poll_s=0.25):
+        """Wait until at least `seconds` of the device's time have passed (device_time_passed())"""
+        passed = self.device_time_passed(seconds)
+        while not passed():
+            time.sleep(poll_s)
 
     def get_cache_status(self):
         """Get cache server status"""
