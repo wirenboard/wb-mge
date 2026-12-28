@@ -8,8 +8,11 @@
 # and an sdkconfig of its own, so neither build reconfigures the other's.
 RENODE_BUILD_DIR := build/renode
 RENODE_SDKCONFIG := sdkconfig.renode_build
+RENODE_SDKCONFIG_DEFAULTS := sdkconfig.qemu.minimal sdkconfig.qemu.extra sdkconfig.renode.extra
+RENODE_EMPTY :=
+RENODE_SPACE := $(RENODE_EMPTY) $(RENODE_EMPTY)
 RENODE_IDF_PY = CONFIG_ETH_USE_OPENETH=1 $(IDF_PY) -B $(RENODE_BUILD_DIR) -DSDKCONFIG=$(RENODE_SDKCONFIG) \
-    -DSDKCONFIG_DEFAULTS="sdkconfig.qemu.minimal;sdkconfig.qemu.extra;sdkconfig.renode.extra"
+    -DSDKCONFIG_DEFAULTS="$(subst $(RENODE_SPACE),;,$(RENODE_SDKCONFIG_DEFAULTS))"
 
 RENODE_FLASH_IMAGE := $(CURDIR)/$(RENODE_BUILD_DIR)/flash.bin
 RENODE_EFUSE_IMAGE := $(CURDIR)/$(RENODE_BUILD_DIR)/efuse.bin
@@ -64,7 +67,12 @@ RENODE_FRONTEND := main/frontend/dist/index.html.gz
 $(RENODE_FRONTEND):
 	@$(MAKE) --no-print-directory build-frontend
 
-build-idf-project-renode: check-idf-pins qemu-apply-idf-patches | $(RENODE_FRONTEND)
+# An option that the sdkconfig already has keeps its value whatever the defaults files say: a change of one of them
+# reaches the build through a new sdkconfig.
+$(RENODE_SDKCONFIG): $(RENODE_SDKCONFIG_DEFAULTS)
+	@rm -f $@
+
+build-idf-project-renode: check-idf-pins qemu-apply-idf-patches $(RENODE_SDKCONFIG) | $(RENODE_FRONTEND)
 	@echo "Building for Renode (the QEMU build without PSRAM)"
 	@$(EIM_ACTIVATE) && $(RENODE_IDF_PY) $(addprefix -D, $(DEFS)) build
 
