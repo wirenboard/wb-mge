@@ -586,7 +586,11 @@ make qemu-test PYTEST_ARGS="-k test_auth"
 ```
 
 Тот же набор в Renode (Linux x86_64; собирает прошивку для Renode, скачивает ROM, Renode и gvproxy в `.renode/`,
-запускает машину, запускает pytest с `--renode`, останавливает машину; `PYTEST_ARGS` работает так же):
+запускает машину, запускает pytest с `--renode`, останавливает машину; `PYTEST_ARGS` работает так же).
+В скачанном Renode нет команд плавающей точки ESP32, поэтому его библиотека трансляции Xtensa один раз собирается в
+`.renode/` из исходников, которые закрепляет Renode, с `simulation/tlib-esp32-fpu.patch` (нужны git, cmake, make и
+gcc хоста). Свой Renode, переданный в `RENODE_BIN`, используется как есть, и в нём нужны команды плавающей точки
+ESP32 (antmicro/tlib#49). Запуск набора:
 
 ```bash
 make renode-test

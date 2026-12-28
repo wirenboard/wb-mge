@@ -35,6 +35,19 @@ RENODE_VERSION = $(shell $(SED) -n 's/^RENODE_VERSION = "\(.*\)"$$/\1/p' $(SIMUL
 RENODE_PORTABLE_BIN = $(RENODE_DOWNLOADS)/renode_$(RENODE_VERSION)-portable/renode
 RENODE_BIN ?= $(RENODE_PORTABLE_BIN)
 
+# The portable release's Xtensa translation library has no translators for the ESP32's floating-point instructions,
+# which Espressif's libphy executes: the firmware takes IllegalInstruction in the PHY initialisation. The library is
+# built instead from the sources Renode 1.17.1 pins - renode-infrastructure at RENODE_INFRASTRUCTURE_COMMIT and its tlib
+# at RENODE_TLIB_COMMIT - with the one line of simulation/tlib-esp32-fpu.patch, which gives the esp32 core the FPU
+# opcode translators, and put into the portable Renode. The build takes git, cmake, make and a host gcc. The rule goes
+# away with a Renode release that has antmicro/tlib#49.
+RENODE_INFRASTRUCTURE_COMMIT := 137582ff0564c25f0bf3ea24870018c87a66f88c
+RENODE_TLIB_COMMIT := c04522a9c886ba743c77a86b0c879103a2ef46d0
+RENODE_TLIB_PATCH := $(CURDIR)/simulation/tlib-esp32-fpu.patch
+RENODE_XTENSA_DIR := $(RENODE_DOWNLOADS)/xtensa-$(RENODE_INFRASTRUCTURE_COMMIT)
+RENODE_XTENSA_LIB := $(RENODE_XTENSA_DIR)/translate-xtensa-le.so
+RENODE_CORES_DIR := $(RENODE_XTENSA_DIR)/renode-infrastructure/src/Emulator/Cores
+
 # gvproxy, the user-mode network stack renode-run puts the machine's Ethernet on (containers/gvisor-tap-vsock), Linux
 # x86_64.
 GVPROXY_VERSION := v0.9.1
@@ -79,12 +92,31 @@ $(GVPROXY):
 	@chmod +x $@.tmp
 	@mv $@.tmp $@
 
-$(RENODE_PORTABLE_BIN):
+$(RENODE_XTENSA_LIB): $(RENODE_TLIB_PATCH)
+	@echo "Building Renode's Xtensa translation library with the ESP32 FPU..."
+	@rm -rf $(RENODE_XTENSA_DIR)
+	@git clone -q --filter=blob:none --no-checkout https://github.com/renode/renode-infrastructure \
+	    $(RENODE_XTENSA_DIR)/renode-infrastructure
+	@git -C $(RENODE_XTENSA_DIR)/renode-infrastructure sparse-checkout set src/Emulator/Cores
+	@git -C $(RENODE_XTENSA_DIR)/renode-infrastructure checkout -q $(RENODE_INFRASTRUCTURE_COMMIT)
+	@git clone -q https://github.com/antmicro/tlib $(RENODE_CORES_DIR)/tlib
+	@git -C $(RENODE_CORES_DIR)/tlib checkout -q $(RENODE_TLIB_COMMIT)
+	@git -C $(RENODE_CORES_DIR)/tlib apply $(RENODE_TLIB_PATCH)
+	@$(EIM_ACTIVATE) && cmake -G"Unix Makefiles" -S $(RENODE_CORES_DIR) -B $(RENODE_XTENSA_DIR)/build \
+	    -DTARGET_ARCH=xtensa -DTARGET_WORD_SIZE=32 -DHOST_ARCH=i386 -DCMAKE_BUILD_TYPE=Release
+	@$(EIM_ACTIVATE) && cmake --build $(RENODE_XTENSA_DIR)/build -j $$(nproc)
+	@cp $(RENODE_XTENSA_DIR)/build/tlib/translate-xtensa-le.so $@
+
+# The portable Renode with that library in place of its own. A tree whose Renode is older than the library unpacks the
+# release anew.
+$(RENODE_PORTABLE_BIN): $(RENODE_XTENSA_LIB)
 	@mkdir -p $(RENODE_DOWNLOADS)
 	@curl -fL --retry 3 -o $(RENODE_DOWNLOADS)/renode.tar.gz \
 	    https://github.com/renode/renode/releases/download/v$(RENODE_VERSION)/renode-$(RENODE_VERSION).linux-portable.tar.gz
 	@tar -xzf $(RENODE_DOWNLOADS)/renode.tar.gz -C $(RENODE_DOWNLOADS)
 	@rm -f $(RENODE_DOWNLOADS)/renode.tar.gz
+	@cp $(RENODE_XTENSA_LIB) $(@D)/platform-lib/linux-x64/translate-xtensa-le.so
+	@touch $@
 
 # Boot the Renode build in Renode headless for RENODE_BOOT_SECONDS of virtual time: ROM, the 2nd-stage bootloader and
 # the application, with UART0 written to $(RENODE_UART0_LOG) and Renode's own log to $(RENODE_LOG).

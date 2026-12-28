@@ -575,7 +575,11 @@ make qemu-test PYTEST_ARGS="-k test_auth"
 ```
 
 Run the same suite in Renode (Linux x86_64; builds the Renode firmware, downloads the ROM, Renode and gvproxy into
-`.renode/`, boots the machine, runs pytest with `--renode`, stops the machine; `PYTEST_ARGS` works the same way):
+`.renode/`, boots the machine, runs pytest with `--renode`, stops the machine; `PYTEST_ARGS` works the same way).
+The downloaded Renode lacks the ESP32's floating-point instructions, so its Xtensa translation library is built from
+the sources Renode pins, with `simulation/tlib-esp32-fpu.patch`, once, into `.renode/` (needs git, cmake, make and a
+host gcc). A Renode of your own, passed as `RENODE_BIN`, is used as it is and needs the ESP32's FPU translators
+(antmicro/tlib#49). To run the suite:
 
 ```bash
 make renode-test
