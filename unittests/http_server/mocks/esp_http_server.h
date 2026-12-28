@@ -185,6 +185,15 @@ extern char mock_last_send_body[1024];
 extern int mock_httpd_sess_trigger_close_call_count;
 size_t httpd_req_get_hdr_value_len(httpd_req_t *r, const char *field);
 esp_err_t httpd_sess_trigger_close(httpd_handle_t handle, int sockfd);
+
+typedef void (*httpd_work_fn_t)(void *arg);
+// What the last httpd_queue_work() was given; it returns mock_httpd_queue_work_return_value.
+extern int mock_httpd_queue_work_call_count;
+extern esp_err_t mock_httpd_queue_work_return_value;
+extern httpd_handle_t mock_captured_queue_work_handle;
+extern httpd_work_fn_t mock_captured_queue_work_fn;
+extern void *mock_captured_queue_work_arg;
+esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *arg);
 int httpd_req_to_sockfd(httpd_req_t *r);
 
 typedef struct {

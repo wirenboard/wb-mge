@@ -1,13 +1,18 @@
 """Helpers of the tests of the web interface login: logins from a client of their own, waiting out
-the lock after failed ones, and giving the device the suite's password back."""
+the lock after failed ones, and giving the device the suite's password back.
 
-import time
+The lock is counted in the device's time, which in an emulator runs slower than the host's, so it is
+waited out on the device's clock: the seconds a refused login says are left, then GET /uptime."""
 
 import requests
 
 from api_client import WBMGEAPI
 
 LOCKED_ERROR = "Too many failed login attempts"
+WRONG_ERROR = "Invalid login or password"
+# The fifth failed login locks the client for this many seconds of the device's time, each next failure for twice as
+# long as the one before. A login during the lock is refused before its password is read and counts for nothing.
+FIRST_LOCK_S = 1
 
 
 def post_auth(api, password, login=WBMGEAPI.DEFAULT_LOGIN):
@@ -19,15 +24,16 @@ def post_auth(api, password, login=WBMGEAPI.DEFAULT_LOGIN):
 
 def wait_out_and_log_in(api, password, longest_lock_s):
     """Leave the client unlocked for the tests that follow: a successful login clears its record of
-    failures. A refusal on the way must be the lock, not the password."""
-    deadline = time.monotonic() + longest_lock_s + 3
-    while True:
-        data = post_auth(api, password)
-        if data.get("auth") is True:
-            return
-        assert data.get("error") == LOCKED_ERROR, f"cannot log in with the password set last: {data}"
-        assert time.monotonic() < deadline, f"the client is still locked: {data}"
-        time.sleep(data.get("retry_after", 1))
+    failures. A refusal on the way must be the lock, not the password, and no longer than the
+    longest lock the test can run into; after waiting it out the login gets in."""
+    data = post_auth(api, password)
+    if data.get("auth") is True:
+        return
+    assert data.get("error") == LOCKED_ERROR, f"cannot log in with the password set last: {data}"
+    assert data.get("retry_after", 0) <= longest_lock_s, f"the client is locked for longer than expected: {data}"
+    api.wait_device_seconds(data["retry_after"])
+    data = post_auth(api, password)
+    assert data.get("auth") is True, f"the client is still locked: {data}"
 
 
 def restore_suite_credentials(api, snapshot):

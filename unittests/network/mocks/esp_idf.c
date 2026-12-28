@@ -6,7 +6,9 @@
 // The sys_info global those calls write into lives in mocks/sys_info.c, which owns its
 // reset as well.
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "esp_err.h"
 #include "esp_eth_driver.h"
@@ -52,11 +54,24 @@ esp_eth_handle_t ethernet_get_handle(void)
     return NULL;
 }
 
+// What the last ethernet_set_ip_hostname() was given, for the tests of the Ethernet apply.
+int mock_ethernet_set_ip_hostname_called = 0;
+bool mock_ethernet_set_ip_hostname_static = false;
+char mock_ethernet_set_ip_hostname_hostname[64] = {0};
+
 esp_err_t ethernet_set_ip_hostname(esp_netif_ip_info_t *static_ip, char *netif_hostname)
 {
-    (void)static_ip;
-    (void)netif_hostname;
+    mock_ethernet_set_ip_hostname_called++;
+    mock_ethernet_set_ip_hostname_static = (static_ip != NULL);
+    strncpy(mock_ethernet_set_ip_hostname_hostname, netif_hostname, sizeof(mock_ethernet_set_ip_hostname_hostname) - 1);
     return ESP_OK;
+}
+
+void mock_esp_idf_reset(void)
+{
+    mock_ethernet_set_ip_hostname_called = 0;
+    mock_ethernet_set_ip_hostname_static = false;
+    memset(mock_ethernet_set_ip_hostname_hostname, 0, sizeof(mock_ethernet_set_ip_hostname_hostname));
 }
 
 esp_err_t esp_eth_ioctl(esp_eth_handle_t hdl, esp_eth_io_cmd_t cmd, void *data)

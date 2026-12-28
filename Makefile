@@ -78,7 +78,7 @@ SDKCONFIG_LEGACY := sdkconfig.native
 # Every sdkconfig `clean` removes. A bare sdkconfig is written by no make target —
 # they all pass -DSDKCONFIG= — only by a manual idf.py run; idf.py keeps a .old
 # backup next to every sdkconfig it rewrites, hence the second line.
-SDKCONFIG_BASES := sdkconfig $(SDKCONFIG_LEGACY) sdkconfig.qemu_build $(addprefix sdkconfig.,$(MODEL_LIST))
+SDKCONFIG_BASES := sdkconfig $(SDKCONFIG_LEGACY) sdkconfig.qemu_build sdkconfig.renode_build $(addprefix sdkconfig.,$(MODEL_LIST))
 SDKCONFIG_GENERATED := $(SDKCONFIG_BASES) $(addsuffix .old,$(SDKCONFIG_BASES))
 
 #######################################
@@ -516,6 +516,9 @@ ota-flash:
 
 # Include QEMU targets
 include qemu.mk
+
+# Include Renode targets
+include renode.mk
 
 #######################################
 # Combined coverage (unit tests + QEMU e2e)

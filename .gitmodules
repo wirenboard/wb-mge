@@ -1,0 +1,3 @@
+[submodule "wb-mcu-simulator"]
+	path = wb-mcu-simulator
+	url = https://github.com/wirenboard/wb-mcu-simulator

@@ -20,12 +20,12 @@ current password; the device takes such a request whole.
 
 import json
 import pathlib
-import time
 
 import pytest
 
 from api_client import WBMGEAPI
-from auth_helpers import LOCKED_ERROR, post_auth, restore_suite_credentials, wait_out_and_log_in
+from auth_helpers import (FIRST_LOCK_S, LOCKED_ERROR, WRONG_ERROR, post_auth, restore_suite_credentials,
+                          wait_out_and_log_in)
 
 NEW_PASSWORD = "operator12"
 OTHER_PASSWORD = "operator34"
@@ -179,9 +179,10 @@ def test_wrong_current_password_counts_as_a_failed_login(api):
         # so the wrong current password is the seventh failure: if it counts, the client waits 4 s.
         for _ in range(FREE_ATTEMPTS):
             assert post_auth(api, WRONG_PASSWORD).get("auth") is False
-        time.sleep(1.1)
-        assert post_auth(api, WRONG_PASSWORD).get("auth") is False
-        time.sleep(2.1)
+        api.wait_device_seconds(FIRST_LOCK_S)
+        sixth = post_auth(api, WRONG_PASSWORD)
+        assert sixth.get("error") == WRONG_ERROR, f"the sixth failure must count: {sixth}"
+        api.wait_device_seconds(2 * FIRST_LOCK_S)
 
         data = _change_settings(api, {"pass": OTHER_PASSWORD, "current_pass": WRONG_PASSWORD})
         assert data == {"success": False, "error": WRONG_CURRENT_ERROR}, data
@@ -195,7 +196,7 @@ def test_wrong_current_password_counts_as_a_failed_login(api):
         assert data.get("auth") is False and data.get("error") == LOCKED_ERROR, \
             f"the failure in POST /settings must make the login wait too: {data}"
 
-        time.sleep(data["retry_after"] + 0.2)
+        api.wait_device_seconds(data["retry_after"])
         data = _change_settings(api, {"pass": OTHER_PASSWORD, "current_pass": NEW_PASSWORD})
         assert data.get("success") is True, f"the right password gets through once the wait is over: {data}"
         password = OTHER_PASSWORD

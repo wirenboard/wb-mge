@@ -119,18 +119,21 @@ def test_config_button_short_press_increments_counter(api):
     )
     before = before_resp.json()["config_button_presses"]
 
+    # The firmware counts the hold in its own time, slower than the host's in an emulator: the press is held for at
+    # least 0.3 s of the device's time (GET /uptime counts whole seconds, so 1-2 s), still well below the 5 s of a
+    # long press
     with IoBus() as bus:
-        bus.press_button(hold_s=0.3)
+        bus.press_button(hold_s=0.3, until=api.device_time_passed(0.3))
 
     # The button task polls G34, so the counter may lag the release. Poll
-    # /info for up to ~5 s and expect exactly one additional press.
-    deadline = time.monotonic() + 5.0
+    # /info for up to ~2 s of the device's time and expect exactly one additional press.
+    passed = api.device_time_passed(2.0)
     after = before
-    while time.monotonic() < deadline:
+    while True:
         resp = api.get_info()
         assert resp.status_code == 200, f"GET /info returned {resp.status_code}"
         after = resp.json()["config_button_presses"]
-        if after >= before + 1:
+        if (after >= before + 1) or passed():
             break
         time.sleep(0.3)
 

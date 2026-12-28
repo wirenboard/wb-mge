@@ -243,17 +243,22 @@ MY_UDP_HOST_PORTS = [IO_BUS_UDP_PORT]
 # preflight probe a UDP port with connect() and check nothing.
 
 
+# The forwards from this slot's host ports on HOST to the firmware's ports, as (protocol, host port, guest port): QEMU's
+# hostfwd rules (qemu_nic_arg) and the ports gvproxy forwards to the firmware in Renode (simulation/renode_run.py).
+GUEST_FORWARDS = [
+    ("tcp", HTTP_HOST_PORT, _GUEST_HTTP),
+    ("tcp", ALT_WEB_HOST_PORT, _GUEST_ALT_WEB),
+    ("tcp", GATEWAY_HOST_PORT, _GUEST_GATEWAY),
+    ("tcp", TRANSPARENT_PORT2_HOST_PORT, _GUEST_TRANSPARENT_P2),
+    ("tcp", CACHE_MODBUS_HOST_PORT, _GUEST_CACHE_MODBUS),
+    ("udp", IO_BUS_UDP_PORT, _GUEST_IO_BUS),
+]
+
+
 def qemu_nic_arg() -> str:
     """The '-nic user,...' value with hostfwd rules pointing at this slot's host ports."""
-    return (
-        "user,model=open_eth,"
-        f"hostfwd=tcp:{HOST}:{HTTP_HOST_PORT}-:{_GUEST_HTTP},"
-        f"hostfwd=tcp:{HOST}:{ALT_WEB_HOST_PORT}-:{_GUEST_ALT_WEB},"
-        f"hostfwd=tcp:{HOST}:{GATEWAY_HOST_PORT}-:{_GUEST_GATEWAY},"
-        f"hostfwd=tcp:{HOST}:{TRANSPARENT_PORT2_HOST_PORT}-:{_GUEST_TRANSPARENT_P2},"
-        f"hostfwd=tcp:{HOST}:{CACHE_MODBUS_HOST_PORT}-:{_GUEST_CACHE_MODBUS},"
-        f"hostfwd=udp:{HOST}:{IO_BUS_UDP_PORT}-:{_GUEST_IO_BUS}"
-    )
+    rules = [f"hostfwd={protocol}:{HOST}:{host}-:{guest}" for protocol, host, guest in GUEST_FORWARDS]
+    return ",".join(["user,model=open_eth"] + rules)
 
 
 def qemu_serial_args() -> list:

@@ -60,6 +60,12 @@ static char mock_request_header_values[MOCK_MAX_REQUEST_HEADERS][256] = {0};
 char mock_last_send_body[1024] = {0};
 int mock_httpd_sess_trigger_close_call_count = 0;
 
+int mock_httpd_queue_work_call_count = 0;
+esp_err_t mock_httpd_queue_work_return_value = ESP_OK;
+httpd_handle_t mock_captured_queue_work_handle = NULL;
+httpd_work_fn_t mock_captured_queue_work_fn = NULL;
+void *mock_captured_queue_work_arg = NULL;
+
 static httpd_req_t mock_request_object;
 
 httpd_err_handler_func_t mock_err_handlers[HTTPD_ERR_CODE_MAX];
@@ -108,6 +114,12 @@ void esp_http_server_init(void)
     memset(mock_request_header_values, 0, sizeof(mock_request_header_values));
     memset(mock_last_send_body, 0, sizeof(mock_last_send_body));
     mock_httpd_sess_trigger_close_call_count = 0;
+
+    mock_httpd_queue_work_call_count = 0;
+    mock_httpd_queue_work_return_value = ESP_OK;
+    mock_captured_queue_work_handle = NULL;
+    mock_captured_queue_work_fn = NULL;
+    mock_captured_queue_work_arg = NULL;
 
     memset(mock_uri_registry, 0, sizeof(mock_uri_registry));
     mock_uri_registry_count = 0;
@@ -286,6 +298,15 @@ esp_err_t httpd_sess_trigger_close(httpd_handle_t handle, int sockfd)
     (void)sockfd;
     mock_httpd_sess_trigger_close_call_count++;
     return ESP_OK;
+}
+
+esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *arg)
+{
+    mock_httpd_queue_work_call_count++;
+    mock_captured_queue_work_handle = handle;
+    mock_captured_queue_work_fn = work;
+    mock_captured_queue_work_arg = arg;
+    return mock_httpd_queue_work_return_value;
 }
 
 int httpd_req_to_sockfd(httpd_req_t *req)

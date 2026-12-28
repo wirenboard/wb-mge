@@ -217,12 +217,17 @@ class IoBus:
         return sum(1 for (recorded_pin, _level) in self.events[start:]
                    if recorded_pin == pin)
 
-    def press_button(self, hold_s=0.4):
+    def press_button(self, hold_s=0.4, until=None):
         """Simulate a short config-button press (active LOW on G34).
 
         Holds G34 LOW for ``hold_s`` seconds, then releases it (G34 HIGH). The
         firmware debounces the button over 50 ms and samples it every 10 ms, so
         the hold must comfortably exceed the debounce window; 0.4 s is safe.
+        The firmware counts the hold in its own time, which in an emulator runs
+        slower than the host's: ``until``, when given, is a check that keeps the
+        button held until it is true as well, e.g.
+        ``WBMGEAPI.device_time_passed(hold_s)``. The check may take a while; the
+        firmware keeps seeing LOW meanwhile, as it does until a release arrives.
 
         Returns the ``time.monotonic()`` stamp at which the press stopped being
         asserted, for callers that need to reason about how long the firmware
@@ -261,7 +266,7 @@ class IoBus:
         # wall-clock step did the most damage, cutting the hold short and getting the
         # resulting missed long press blamed on the firmware.
         deadline = time.monotonic() + hold_s
-        while time.monotonic() < deadline:
+        while (time.monotonic() < deadline) or ((until is not None) and (not until())):
             self._sock.sendto(b"G34/0", (self.HOST, self.PORT))
             time.sleep(0.02)
         # EARLIEST instant at which the press stopped being asserted: the hold loop has

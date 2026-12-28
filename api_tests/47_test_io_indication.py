@@ -21,6 +21,7 @@ import time
 import pytest
 import requests
 
+import conftest
 from io_bus_helpers import IoBus
 
 pytestmark = pytest.mark.qemu
@@ -186,8 +187,8 @@ _DISARMED_MARKER = "DETECTOR-DISARMED"
 
 
 def _qemu_serial_log_path():
-    """Path to the live QEMU serial capture (QEMU_LOG_PATH in conftest.py)."""
-    return os.path.join(os.path.dirname(__file__), "..", "build", "qemu_test.log")
+    """The device's live serial log (conftest.SERIAL_LOG_PATH: QEMU's or Renode's)."""
+    return conftest.SERIAL_LOG_PATH
 
 
 def _serial_log_offset():
@@ -594,7 +595,11 @@ def test_factory_reset_long_press(api):
             # what pushes the run into the branch that consults the bound in the first place.
             # Taking the helper's own stamp removes the second clock entirely, and it also
             # survives any future change to the send sequence.
-            release_at_host = bus.press_button(hold_s=_FACTORY_RESET_HOLD_S)
+            # Held for _FACTORY_RESET_HOLD_S of the device's own time too: in an emulator it runs slower than the
+            # host's. The factory reset restarts the device's Ethernet during the hold (it changes the hostname),
+            # and the check waits that out.
+            release_at_host = bus.press_button(hold_s=_FACTORY_RESET_HOLD_S,
+                                               until=api.device_time_passed(_FACTORY_RESET_HOLD_S))
             # Pump a bit more to catch the tail of the blink burst.
             bus.pump(2.0)
             e07_edges = sum(

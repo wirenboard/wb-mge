@@ -1,3 +1,6 @@
+#include <stdlib.h>
+
+#include "network.h"
 #include "setting_items.h"
 #include "ethernet.h"
 #include "wifi_apsta.h"
@@ -8,7 +11,7 @@
 #include "sys/socket.h"
 #include "esp_log.h"
 
-#if QEMU_BUILD
+#if WIFI_QEMU_MOCK
     #include "wifi_qemu_mock.h"
 #endif
 
@@ -38,7 +41,22 @@ typedef struct {
 } network_settings_t;
 
 
+struct network_eth_apply {
+    char hostname[SETTING_ITEM_MAX_STR_LEN];
+    ethernet_settings_t eth_settings;
+};
+
+struct network_wifi_apply {
+    char hostname[SETTING_ITEM_MAX_STR_LEN];
+    wifi_settings_t wifi_settings;
+};
+
+
 static network_settings_t current_settings = {0};
+
+// The radio refused the Wi-Fi settings committed last: they are in current_settings all the same, so without
+// this the next settings write would find nothing changed and never try them again.
+static bool wifi_apply_failed = false;
 
 static const char* TAG = "network";
 
@@ -441,7 +459,7 @@ static esp_err_t init_wifi(wifi_settings_t* wifi_settings, char* hostname)
     wifi_apsta_config_t apsta_cfg = {0};
     make_wifi_apsta_cfg(wifi_settings, &apsta_cfg);
 
-    #if QEMU_BUILD
+    #if WIFI_QEMU_MOCK
         ESP_LOGI(TAG, "Initializing WiFi mock for QEMU");
         esp_err_t result = wifi_init_apsta_qemu(&apsta_cfg, hostname);
     #else
@@ -558,32 +576,52 @@ bool network_check_eth_settings_changed(void)
 }
 
 
-esp_err_t network_update_eth_settings(void)
+esp_err_t network_commit_eth_settings(network_eth_apply_t **apply)
 {
-    ESP_LOGD(TAG, "Updating Ethernet settings...");
+    *apply = NULL;
 
-    char hostname[SETTING_ITEM_MAX_STR_LEN] = {0};
-    esp_err_t ret = read_hostname(hostname);
+    network_eth_apply_t *settings = calloc(1, sizeof(*settings));
+    if (settings == NULL) {
+        ESP_LOGE(TAG, "No memory for the new Ethernet settings");
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t ret = read_hostname(settings->hostname);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Unable to read hostname");
+        free(settings);
         return ret;
     }
 
-    ethernet_settings_t eth_settings;
-    ret = read_ethernet_settings(&eth_settings);
+    ret = read_ethernet_settings(&settings->eth_settings);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Unable to read Ethernet settings");
+        free(settings);
         return ret;
     }
 
-    memcpy(current_settings.hostname, hostname, sizeof(current_settings.hostname));
-    memcpy(&current_settings.eth_settings, &eth_settings, sizeof(current_settings.eth_settings));
+    memcpy(current_settings.hostname, settings->hostname, sizeof(current_settings.hostname));
+    memcpy(&current_settings.eth_settings, &settings->eth_settings, sizeof(current_settings.eth_settings));
+
+    *apply = settings;
+    return ESP_OK;
+}
+
+
+esp_err_t network_apply_eth_settings(network_eth_apply_t *apply)
+{
+    if (apply == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ESP_LOGD(TAG, "Updating Ethernet settings...");
 
     esp_netif_ip_info_t* static_ip = NULL;
-    if (!eth_settings.dhcp_client) {
-        static_ip = &eth_settings.static_ip;
+    if (!apply->eth_settings.dhcp_client) {
+        static_ip = &apply->eth_settings.static_ip;
     }
-    ret = ethernet_set_ip_hostname(static_ip, hostname);
+    esp_err_t ret = ethernet_set_ip_hostname(static_ip, apply->hostname);
+    free(apply);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to update Ethernet settings");
         return ret;
@@ -613,7 +651,7 @@ esp_err_t network_update_eth_settings(void)
 //     The wifi_perm_disable check alone covered none of them: every settings write reported
 //     changed WiFi settings, spawned the update task and ended in wifi_set_apsta_config()
 //     returning ESP_ERR_NOT_ALLOWED, logged as a hard error on every path alike.
-// QEMU has no radio to initialize: network_update_wifi_settings() short-circuits there by
+// QEMU has no radio to initialize: network_apply_wifi_settings() short-circuits there by
 // design, so the flag is the only thing that can make WiFi settings inapplicable.
 bool network_wifi_settings_applicable(void)
 {
@@ -621,7 +659,7 @@ bool network_wifi_settings_applicable(void)
         return false;
     }
 
-    #if (!QEMU_BUILD)
+    #if (!WIFI_QEMU_MOCK)
         if (!wifi_apsta_is_initialized()) {
             return false;
         }
@@ -638,6 +676,10 @@ bool network_check_wifi_settings_changed(void)
     // write only to have it fail. See network_wifi_settings_applicable().
     if (!network_wifi_settings_applicable()) {
         return false;
+    }
+
+    if (wifi_apply_failed) {
+        return true;
     }
 
     wifi_settings_t new_settings;
@@ -690,8 +732,10 @@ bool network_check_wifi_settings_changed(void)
 }
 
 
-esp_err_t network_update_wifi_settings(void)
+esp_err_t network_commit_wifi_settings(network_wifi_apply_t **apply)
 {
+    *apply = NULL;
+
     // Succeed without touching the WiFi hardware: the new settings are already in NVS and
     // the radio picks them up at the next boot, so there is no failure to report here.
     // Going on would call wifi_set_apsta_config() on a radio that is not there, get
@@ -709,43 +753,64 @@ esp_err_t network_update_wifi_settings(void)
         return ESP_OK;
     }
 
-    ESP_LOGD(TAG, "Updating WiFi settings...");
+    network_wifi_apply_t *settings = calloc(1, sizeof(*settings));
+    if (settings == NULL) {
+        ESP_LOGE(TAG, "No memory for the new WiFi settings");
+        return ESP_ERR_NO_MEM;
+    }
 
-    char hostname[SETTING_ITEM_MAX_STR_LEN] = {0};
-    esp_err_t ret = read_hostname(hostname);
+    esp_err_t ret = read_hostname(settings->hostname);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Unable to read hostname");
+        free(settings);
         return ret;
     }
 
-    wifi_settings_t wifi_settings;
-    ret = read_wifi_settings(&wifi_settings);
+    ret = read_wifi_settings(&settings->wifi_settings);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Unable to read WiFi settings");
+        free(settings);
         return ret;
     }
 
-    #if QEMU_BUILD
+    memcpy(current_settings.hostname, settings->hostname, sizeof(current_settings.hostname));
+    memcpy(&current_settings.wifi_settings, &settings->wifi_settings, sizeof(current_settings.wifi_settings));
+    wifi_apply_failed = false;
+
+    *apply = settings;
+    return ESP_OK;
+}
+
+
+esp_err_t network_apply_wifi_settings(network_wifi_apply_t *apply)
+{
+    if (apply == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ESP_LOGD(TAG, "Updating WiFi settings...");
+
+    esp_err_t ret = ESP_OK;
+    #if WIFI_QEMU_MOCK
         ESP_LOGW(TAG, "WiFi config change is not supported in QEMU build");
-        ret = ESP_OK;
     #else
         wifi_apsta_config_t apsta_cfg = {0};
-        make_wifi_apsta_cfg(&wifi_settings, &apsta_cfg);
-        ret = wifi_set_apsta_config(&apsta_cfg, hostname);
+        make_wifi_apsta_cfg(&apply->wifi_settings, &apsta_cfg);
+        ret = wifi_set_apsta_config(&apsta_cfg, apply->hostname);
     #endif
 
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to update WiFi settings");
-        return ret;
+        wifi_apply_failed = true;
+    } else {
+        // An earlier apply queued before this one may have failed: what is in force now is these settings
+        wifi_apply_failed = false;
+        update_sys_info_wifi_state(&apply->wifi_settings);
+        ESP_LOGD(TAG, "WiFi settings updated");
     }
 
-    memcpy(current_settings.hostname, hostname, sizeof(current_settings.hostname));
-    memcpy(&current_settings.wifi_settings, &wifi_settings, sizeof(current_settings.wifi_settings));
-
-    update_sys_info_wifi_state(&current_settings.wifi_settings);
-
-    ESP_LOGD(TAG, "WiFi settings updated");
-    return ESP_OK;
+    free(apply);
+    return ret;
 }
 
 
@@ -797,5 +862,6 @@ wifi_mode_t network_get_wifi_mode(void)
     void network_test_reset(void)
     {
         memset(&current_settings, 0, sizeof(current_settings));
+        wifi_apply_failed = false;
     }
 #endif /* __unittest_env__ */

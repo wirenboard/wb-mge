@@ -49,11 +49,20 @@ extern unsigned mock_http_server_deinit_call_seq;
 // current POST /settings reach the client.
 extern int mock_http_server_delays_before_deinit;
 
+// http_server_queue_work(): refused with ESP_ERR_INVALID_STATE while the server is not running, as the
+// real one is; otherwise it returns mock_http_server_queue_work_return_value and, on ESP_OK, keeps the
+// work until mock_http_server_run_queued_work() runs it — the way the server's task runs it after the
+// request it is handling.
+extern int mock_http_server_queue_work_called;
+extern esp_err_t mock_http_server_queue_work_return_value;
+
 void mock_http_server_reset(void);
 void mock_http_server_set_running_port(uint16_t port);
+void mock_http_server_run_queued_work(void);
 
 esp_err_t http_server_init(void);
 esp_err_t http_server_init_port(uint16_t port);
 esp_err_t http_server_deinit(void);
 uint16_t http_server_get_port(void);
 bool http_server_check_settings_changed(void);
+esp_err_t http_server_queue_work(void (*work)(void *arg), void *arg);

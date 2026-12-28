@@ -670,6 +670,15 @@ uint16_t http_server_get_port(void)
 }
 
 
+esp_err_t http_server_queue_work(void (*work)(void *arg), void *arg)
+{
+    if (http_server == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return httpd_queue_work(http_server, work, arg);
+}
+
+
 bool http_server_check_settings_changed(void)
 {
     if (http_server == NULL) {

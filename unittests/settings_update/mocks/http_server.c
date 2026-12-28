@@ -31,6 +31,12 @@ unsigned mock_http_server_deinit_call_seq = 0;
 
 int mock_http_server_delays_before_deinit = -1;
 
+int mock_http_server_queue_work_called = 0;
+esp_err_t mock_http_server_queue_work_return_value = ESP_OK;
+
+static void (*mock_queued_work)(void *arg) = NULL;
+static void *mock_queued_work_arg = NULL;
+
 esp_err_t http_server_init(void)
 {
     // The real http_server_init() takes the port from NVS; the mock takes it from the
@@ -93,6 +99,29 @@ bool http_server_check_settings_changed(void)
     return mock_http_server_check_settings_changed_return_value;
 }
 
+esp_err_t http_server_queue_work(void (*work)(void *arg), void *arg)
+{
+    mock_http_server_queue_work_called++;
+    if (mock_running_port == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (mock_http_server_queue_work_return_value != ESP_OK) {
+        return mock_http_server_queue_work_return_value;
+    }
+    mock_queued_work = work;
+    mock_queued_work_arg = arg;
+    return ESP_OK;
+}
+
+void mock_http_server_run_queued_work(void)
+{
+    void (*work)(void *arg) = mock_queued_work;
+    mock_queued_work = NULL;
+    if (work != NULL) {
+        work(mock_queued_work_arg);
+    }
+}
+
 void mock_http_server_reset(void)
 {
     mock_running_port = 0;
@@ -121,6 +150,11 @@ void mock_http_server_reset(void)
     mock_http_server_init_call_seq = 0;
     mock_http_server_deinit_call_seq = 0;
     mock_http_server_delays_before_deinit = -1;
+
+    mock_http_server_queue_work_called = 0;
+    mock_http_server_queue_work_return_value = ESP_OK;
+    mock_queued_work = NULL;
+    mock_queued_work_arg = NULL;
 }
 
 void mock_http_server_set_running_port(uint16_t port)

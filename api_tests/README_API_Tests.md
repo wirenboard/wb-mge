@@ -147,6 +147,16 @@ Filter by test name:
 make qemu-test PYTEST_ARGS="-k test_cache_multimaster"
 ```
 
+`make renode-test` (with the same `PYTEST_ARGS`) runs the suite against the Renode build in Renode: pytest gets
+`--renode` instead of `--qemu`, starts the machine with `simulation/renode_run.py` and stops it at the end. The device's
+UART0 is in `build/renode/uart0.log`. `--renode` and `--qemu` are exclusive, and `--coverage-dump` needs `--qemu`.
+
+In Renode, as on a device and unlike in QEMU, a settings write that changes the hostname or the Ethernet settings,
+and a factory reset that changes them, restart the device's Ethernet, which cuts off every connection to it for a
+moment. Every HTTP client of the suite waits that restart out right after the write, on the device's clock, before
+anything else is sent (`api_client.py`, which hooks `requests`). What the device counts in its own time, such as the
+lock after failed logins, is waited out on its clock too: `WBMGEAPI.wait_device_seconds()`, which reads `GET /uptime`.
+
 ### 3. Run QEMU manually with web UI
 
 ```bash

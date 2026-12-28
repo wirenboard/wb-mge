@@ -1,0 +1,10 @@
+# Connects the Ethernet of the machine mge.resc made to a network outside Renode: the QEMU stream socket of a user-mode
+# network stack (gvproxy -listen-qemu), at the path $netdev, through a switch. Included after mge.resc and before the
+# emulation starts; the socket listens by then (see simulation/renode_run.py, `make renode-run`).
+
+include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/StreamSocketInterface.cs
+
+emulation CreateSwitch "switch"
+connector Connect sysbus.emac switch
+emulation CreateStreamSocketInterface $netdev "netdev"
+connector Connect host.netdev switch

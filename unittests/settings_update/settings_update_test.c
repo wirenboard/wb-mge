@@ -132,11 +132,15 @@ static void verify_updates(
     TEST_ASSERT_EQUAL_MESSAGE(expected_http, mock_http_server_init_called,
         expect_http ? "HTTP server init should be called" : "HTTP server init should not be called");
 
-    TEST_ASSERT_EQUAL_MESSAGE(expected_eth, mock_network_update_eth_settings_called,
-        expect_eth ? "Ethernet update should be called" : "Ethernet update should not be called");
+    TEST_ASSERT_EQUAL_MESSAGE(expected_eth, mock_network_commit_eth_settings_called,
+        expect_eth ? "Ethernet settings should be committed" : "Ethernet settings should not be committed");
+    TEST_ASSERT_EQUAL_MESSAGE(expected_eth, mock_network_apply_eth_settings_called,
+        expect_eth ? "Ethernet settings should be applied" : "Ethernet settings should not be applied");
 
-    TEST_ASSERT_EQUAL_MESSAGE(expected_wifi, mock_network_update_wifi_settings_called,
-        expect_wifi ? "WiFi update should be called" : "WiFi update should not be called");
+    TEST_ASSERT_EQUAL_MESSAGE(expected_wifi, mock_network_commit_wifi_settings_called,
+        expect_wifi ? "WiFi settings should be committed" : "WiFi settings should not be committed");
+    TEST_ASSERT_EQUAL_MESSAGE(expected_wifi, mock_network_apply_wifi_settings_called,
+        expect_wifi ? "WiFi settings should be applied" : "WiFi settings should not be applied");
 }
 
 static void verify_delay_before_network_updates(void)
@@ -257,6 +261,179 @@ void test_settings_update_ethernet_changed(void)
     execute_task_function();
     verify_delay_before_network_updates();
     verify_updates(false, false, false, false, true, false);
+    verify_task_deleted();
+}
+
+// Restarting Ethernet drops the device's IP address, and with it every TCP connection. A second settings
+// write waits in the web server's task for this task to finish, so a restart done by this task would cut
+// off that write's reply. With the web server running, the settings task only commits the new settings, and
+// the restart is handed to the server's task, which runs it between two requests.
+void test_settings_update_ethernet_restarts_in_the_web_server_task(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test settings_update - Ethernet restart runs in the web server task");
+    LOG_MESSAGE();
+
+    mock_http_server_set_running_port(80);
+    mock_network_check_eth_settings_changed_return_value = true;
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, settings_update(), "Settings update should succeed");
+    verify_task_created();
+    execute_task_function();
+
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_commit_eth_settings_called,
+        "the settings task must commit the new Ethernet settings itself");
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_http_server_queue_work_called,
+        "the Ethernet restart must be queued to the web server");
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_network_apply_eth_settings_called,
+        "the settings task must not restart Ethernet itself while the web server runs");
+    verify_task_deleted();
+
+    mock_http_server_run_queued_work();
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_apply_eth_settings_called,
+        "the queued work must restart Ethernet");
+}
+
+// When the web server cannot take the work, there is no reply of its to protect: the settings task
+// restarts Ethernet itself, as without a web server at all (test_settings_update_ethernet_changed).
+void test_settings_update_ethernet_restarts_in_the_task_when_queueing_fails(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test settings_update - Ethernet restart without the web server queue");
+    LOG_MESSAGE();
+
+    mock_http_server_set_running_port(80);
+    mock_http_server_queue_work_return_value = ESP_FAIL;
+    mock_network_check_eth_settings_changed_return_value = true;
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, settings_update(), "Settings update should succeed");
+    verify_task_created();
+    execute_task_function();
+
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_apply_eth_settings_called,
+        "the settings task must restart Ethernet itself when the web server refuses the work");
+    verify_task_deleted();
+}
+
+// The handler that ran just before the queued restart has sent its reply, but the tail of it can
+// still sit in lwIP's send buffer; the restart aborts the connection with it. The queued work waits
+// before it restarts anything.
+void test_settings_update_queued_restart_waits_for_the_last_reply(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test settings_update - queued restart waits for the last reply");
+    LOG_MESSAGE();
+
+    mock_http_server_set_running_port(80);
+    mock_network_check_eth_settings_changed_return_value = true;
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, settings_update(), "Settings update should succeed");
+    execute_task_function();
+    int delays_in_task = mock_vTaskDelay_data.called;
+
+    mock_http_server_run_queued_work();
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_apply_eth_settings_called, "the queued work must restart Ethernet");
+    TEST_ASSERT_EQUAL_MESSAGE(delays_in_task + 1, mock_network_delays_before_eth_apply,
+        "the queued work must wait once before it restarts Ethernet");
+    TEST_ASSERT_EQUAL_MESSAGE(pdMS_TO_TICKS(HTTP_NETWORK_UPDATE_DELAY_MS), mock_vTaskDelay_data.xTicksToDelay,
+        "the queued work must wait HTTP_NETWORK_UPDATE_DELAY_MS");
+}
+
+// A second settings write that leaves Ethernet alone, made after the settings task has finished but
+// before the web server ran the restart it queued, must not see the first write's Ethernet change
+// again: it must not queue a second restart.
+void test_settings_update_second_write_before_the_restart_queues_nothing(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test settings_update - no second restart before the queued one");
+    LOG_MESSAGE();
+
+    mock_http_server_set_running_port(80);
+    mock_network_eth_nvs_generation = 1;
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, settings_update(), "the first write should succeed");
+    execute_task_function();
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_http_server_queue_work_called, "the first write must queue the restart");
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, settings_update(), "the second write should succeed");
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_xTaskCreate_data.called,
+        "the second write changed nothing, so it must not start the settings task again");
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_http_server_queue_work_called,
+        "the second write changed nothing, so it must not queue a second restart");
+}
+
+// Applying new Wi-Fi settings restarts the radio, which drops a Wi-Fi client's connection just as an
+// Ethernet restart drops a wired one. With the web server running, it is applied in the server's task
+// after the reply, like the Ethernet restart.
+void test_settings_update_wifi_applies_in_the_web_server_task(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test settings_update - Wi-Fi is applied in the web server task");
+    LOG_MESSAGE();
+
+    mock_http_server_set_running_port(80);
+    mock_network_check_wifi_settings_changed_return_value = true;
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, settings_update(), "Settings update should succeed");
+    execute_task_function();
+    int delays_in_task = mock_vTaskDelay_data.called;
+
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_http_server_queue_work_called,
+        "the Wi-Fi apply must be queued to the web server");
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_commit_wifi_settings_called,
+        "the settings task must commit the new Wi-Fi settings itself");
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_network_apply_wifi_settings_called,
+        "the settings task must not apply Wi-Fi itself while the web server runs");
+
+    mock_http_server_run_queued_work();
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_apply_wifi_settings_called, "the queued work must apply Wi-Fi");
+    TEST_ASSERT_EQUAL_MESSAGE(delays_in_task + 1, mock_network_delays_before_wifi_apply,
+        "the queued work must wait once before it applies Wi-Fi");
+}
+
+// A hostname change touches both interfaces. They are restarted by one queued work after one wait, so
+// that no request is handled, and cut off, between the two restarts.
+void test_settings_update_ethernet_and_wifi_share_one_queued_work(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test settings_update - Ethernet and Wi-Fi share one queued work");
+    LOG_MESSAGE();
+
+    mock_http_server_set_running_port(80);
+    mock_network_check_eth_settings_changed_return_value = true;
+    mock_network_check_wifi_settings_changed_return_value = true;
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, settings_update(), "Settings update should succeed");
+    execute_task_function();
+    int delays_in_task = mock_vTaskDelay_data.called;
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_http_server_queue_work_called, "both interfaces must go into one queued work");
+
+    mock_http_server_run_queued_work();
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_apply_eth_settings_called, "the queued work must restart Ethernet");
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_apply_wifi_settings_called, "the queued work must apply Wi-Fi");
+    TEST_ASSERT_EQUAL_MESSAGE(delays_in_task + 1, mock_network_delays_before_eth_apply,
+        "one wait before the Ethernet restart");
+    TEST_ASSERT_EQUAL_MESSAGE(delays_in_task + 1, mock_network_delays_before_wifi_apply,
+        "no second wait between the Ethernet restart and the Wi-Fi apply");
+}
+
+// Settings that cannot be read from NVS are neither committed nor applied, and nothing is queued.
+void test_settings_update_failed_commit_queues_nothing(void)
+{
+    LOG_MESSAGE();
+    LOG_COLORED_MESSAGE(CONS_COLOR_LIGHT_BLUE, "Test settings_update - a failed commit queues nothing");
+    LOG_MESSAGE();
+
+    mock_http_server_set_running_port(80);
+    mock_network_check_eth_settings_changed_return_value = true;
+    mock_network_commit_eth_settings_return_value = ESP_FAIL;
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, settings_update(), "Settings update should succeed");
+    execute_task_function();
+
+    TEST_ASSERT_EQUAL_MESSAGE(1, mock_network_commit_eth_settings_called, "the commit must be tried");
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_http_server_queue_work_called, "nothing to restart, nothing to queue");
+    TEST_ASSERT_EQUAL_MESSAGE(0, mock_network_apply_eth_settings_called, "nothing to restart");
     verify_task_deleted();
 }
 
@@ -1086,6 +1263,13 @@ int main(void)
     RUN_TEST(test_settings_update_mdns_changed);
     RUN_TEST(test_settings_update_http_server_changed);
     RUN_TEST(test_settings_update_ethernet_changed);
+    RUN_TEST(test_settings_update_ethernet_restarts_in_the_web_server_task);
+    RUN_TEST(test_settings_update_ethernet_restarts_in_the_task_when_queueing_fails);
+    RUN_TEST(test_settings_update_queued_restart_waits_for_the_last_reply);
+    RUN_TEST(test_settings_update_second_write_before_the_restart_queues_nothing);
+    RUN_TEST(test_settings_update_wifi_applies_in_the_web_server_task);
+    RUN_TEST(test_settings_update_ethernet_and_wifi_share_one_queued_work);
+    RUN_TEST(test_settings_update_failed_commit_queues_nothing);
     RUN_TEST(test_settings_update_wifi_changed);
     RUN_TEST(test_settings_update_all_changed);
     RUN_TEST(test_settings_update_task_creation_failure);

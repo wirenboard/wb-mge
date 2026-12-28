@@ -1,7 +1,9 @@
 """Pytest configuration and shared fixtures for WB-MGE API tests"""
 
+import ctypes
 import ipaddress
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -50,6 +52,21 @@ QEMU_LOG_PATH = PROJECT_ROOT / "build/qemu_test.log"
 # preflight identifies "a QEMU belonging to THIS tree" by this exact path in its argv.
 QEMU_FLASH_PATH = PROJECT_ROOT / "build/qemu_flash.bin"
 QEMU_EFUSE_PATH = PROJECT_ROOT / "build/qemu_efuse.bin"
+
+# The Renode run (--renode). renode.mk builds into build/renode, and the command it gives for the run
+# (renode-run-command, simulation/renode_run.py) writes UART0 to uart0.log there, emptied at its start. The flash image
+# identifies a Renode of THIS tree in the process list: Renode gets it as the argument `$flash=@<image>`. Renode reads
+# the image once, at start, and never writes it back, so every run starts from the NVS the build put there.
+RENODE_FLASH_PATH = PROJECT_ROOT / "build/renode/flash.bin"
+RENODE_UART0_LOG_PATH = PROJECT_ROOT / "build/renode/uart0.log"
+# What renode_run.py prints: the start and the stop of gvproxy and Renode, the device's address, UART0 once more
+RENODE_RUN_LOG_PATH = PROJECT_ROOT / "build/renode/renode_run.log"
+# renode_run.py stops Renode and then gvproxy, waiting up to 10 s for each
+RENODE_STOP_TIMEOUT = 30
+
+# The device's serial console (UART0) as this run's emulator writes it: QEMU's output (QEMU_LOG_PATH) unless the run
+# is --renode, then Renode's UART0 file. pytest_configure sets it; the tests that scan it read it when they run.
+SERIAL_LOG_PATH = QEMU_LOG_PATH
 
 # Advisory whole-session lock that makes "one --qemu run per working tree" a rule the code
 # enforces rather than a comment. Implemented in tree_lock.py, which is ALSO what qemu.mk
@@ -123,6 +140,10 @@ def pytest_addoption(parser):
                      help="Launch QEMU before tests, kill after")
     parser.addoption("--qemu-skip-build", action="store_true", default=False,
                      help="Skip 'make qemu-flash-image' (use existing build)")
+    parser.addoption("--renode", action="store_true", default=False,
+                     help="Launch the Renode build in Renode before tests, stop it after (instead of --qemu)")
+    parser.addoption("--renode-skip-build", action="store_true", default=False,
+                     help="Skip 'make renode-prepare' (use the existing Renode images)")
     parser.addoption("--coverage-dump", default=None,
                      help="After the test session, GET /gcov and save the coverage stream to this path")
     parser.addoption("--without-reboot", action="store_true", default=False,
@@ -140,8 +161,17 @@ _PYTEST_CONFIG = None
 
 def pytest_configure(config):
     """Capture the session config for the module-level helpers (see _PYTEST_CONFIG)."""
-    global _PYTEST_CONFIG
+    global _PYTEST_CONFIG, SERIAL_LOG_PATH
     _PYTEST_CONFIG = config
+
+    renode = config.getoption("--renode", default=False)
+    if renode and config.getoption("--qemu", default=False):
+        raise pytest.UsageError("--qemu and --renode are exclusive: each starts its own emulator on this slot's ports")
+    # The coverage dump is GET /gcov of the instrumented QEMU build (make qemu-coverage); the Renode build has none
+    if renode and config.getoption("--coverage-dump", default=None):
+        raise pytest.UsageError("--coverage-dump needs the QEMU build (make qemu-coverage), not --renode")
+    if renode:
+        SERIAL_LOG_PATH = RENODE_UART0_LOG_PATH
 
     # --qemu together with pytest-xdist is REFUSED, not merely discouraged. xdist workers
     # share one working tree by construction, so each would set up its own session-scoped
@@ -151,13 +181,14 @@ def pytest_configure(config):
     # actual mistake instead of leaving the reader to work out why their workers refuse each
     # other.) Distinct per-worker port slots do NOT make this safe; see qemu_ports.py.
     # pytest-xdist is not in api_tests/requirements.txt, so this normally never fires.
-    if config.getoption("--qemu", default=False):
+    # --renode is refused the same way: its build/renode files are per tree as well.
+    if _emulated(config):
         xdist_procs = getattr(config.option, "numprocesses", None)
         if xdist_procs or os.environ.get("PYTEST_XDIST_WORKER"):
             pytest.exit(
-                "--qemu cannot be combined with pytest-xdist: every worker would launch "
-                "its own QEMU against the SAME build/qemu_flash.bin and build/qemu_test.log "
-                "in this one working tree. To run several suites at once, start one pytest "
+                "--qemu and --renode cannot be combined with pytest-xdist: every worker would "
+                "launch its own emulator against the SAME images and serial log in this one "
+                "working tree. To run several suites at once, start one pytest "
                 "process per WORKING TREE with its own WB_MGE_PORT_SLOT.",
                 returncode=1,
             )
@@ -183,8 +214,9 @@ def pytest_report_header(config):
     this process or by the ancestor the line names.
     """
     header = f"qemu ports: {qemu_ports.port_summary()}"
-    if config.getoption("--qemu", default=False):
-        header += f"\nqemu tree : {PROJECT_ROOT} ({_tree_lock_state()})"
+    if _emulated(config):
+        emulator = "renode" if config.getoption("--renode", default=False) else "qemu"
+        header += f"\n{emulator} tree : {PROJECT_ROOT} ({_tree_lock_state()})"
     return header
 
 
@@ -208,6 +240,11 @@ def pytest_unconfigure(config):
     if _PYTEST_CONFIG is config:
         _PYTEST_CONFIG = None
     _release_tree_lock()
+
+
+def _emulated(config):
+    """True when this session starts the device itself: --qemu or --renode."""
+    return config.getoption("--qemu", default=False) or config.getoption("--renode", default=False)
 
 
 def quick_connection_test(base_url):
@@ -361,8 +398,9 @@ def _release_tree_lock():
         lock.release()
 
 
-def _qemu_processes_in_this_tree():
-    """(matching ps lines, lookup error) for QEMUs whose -drive names THIS tree's image.
+def _qemu_processes_in_this_tree(renode=False):
+    """(matching ps lines, lookup error) for QEMUs whose -drive names THIS tree's image, or with
+    `renode` for Renodes that load THIS tree's Renode flash image.
 
     The two failure modes are kept APART. An empty list with `error is None` means "the
     process list was read and holds no such QEMU"; a non-None error means "the process list
@@ -386,6 +424,11 @@ def _qemu_processes_in_this_tree():
     if res.returncode != 0:
         return [], (f"`ps` exited with {res.returncode}: "
                     f"{(res.stderr or '').strip() or '(no stderr)'}")
+    if renode:
+        # Renode's argument as renode_run.py spells it, `$flash=@<image>`, compared as a whole word: a substring would
+        # also match a foreign tree whose path merely ends with ours.
+        words = {f"$flash=@{RENODE_FLASH_PATH}", f"$flash=@{RENODE_FLASH_PATH.resolve()}"}
+        return [line.strip() for line in res.stdout.splitlines() if words & set(line.split())], None
     # Match the WHOLE argument as QEMU spells it — `file=<flash image>,` — not a bare
     # substring of the path. A one-directional substring test also matches a FOREIGN tree
     # whose path merely ends with ours (/w/mge inside /home/ci/w/mge), and aborting a
@@ -400,8 +443,12 @@ def _qemu_processes_in_this_tree():
             None)
 
 
-def _check_no_foreign_qemu_in_tree():
-    """Abort when a QEMU is already running against THIS tree's flash image.
+def _check_no_foreign_qemu_in_tree(renode=False):
+    """Abort when a QEMU is already running against THIS tree's flash image (with `renode`: a Renode
+    against this tree's Renode flash image).
+
+    For Renode the image is not at stake — Renode never writes it back — but an orphan Renode still
+    holds this slot's ports through its gvproxy, and the port check below cannot say whose they are.
 
     Covers the one case the tree lock cannot: an ORPHANED QEMU. If a previous pytest died
     (Ctrl-C at the wrong moment, an OOM kill) its flock went with it, but the QEMU it
@@ -429,17 +476,31 @@ def _check_no_foreign_qemu_in_tree():
     still be able to run the suite — but it must not be able to do so while claiming a
     guarantee it never checked.
     """
-    mine, lookup_error = _qemu_processes_in_this_tree()
+    mine, lookup_error = _qemu_processes_in_this_tree(renode)
     if lookup_error:
         warnings.warn(
-            f"Could not check for an orphaned QEMU in this tree ({lookup_error}). The "
-            f"tree lock still stands, but nothing verified that a QEMU left behind by an "
-            f"interrupted run is not still writing into {QEMU_FLASH_PATH}.",
+            f"Could not check for an orphaned {'Renode' if renode else 'QEMU'} in this tree "
+            f"({lookup_error}). The tree lock still stands, but nothing verified that one left "
+            f"behind by an interrupted run is not still "
+            + ("holding this slot's ports." if renode else f"writing into {QEMU_FLASH_PATH}."),
             stacklevel=1,
         )
         return
     if not mine:
         return
+    if renode:
+        pytest.exit(
+            "\n".join([
+                "A Renode is already running this tree's Renode flash image.",
+                f"  Flash image : {RENODE_FLASH_PATH}",
+                "  Process(es) :",
+                *(f"    {line}" for line in mine),
+                "  It is most likely an orphan left by an interrupted run; its gvproxy holds this",
+                "  slot's ports. Stop it (renode_run.py then stops gvproxy):",
+                f"    pkill -f '[$]flash=@{RENODE_FLASH_PATH}( |$)'",
+            ]),
+            returncode=1,
+        )
     pytest.exit(
         "\n".join([
             "A QEMU process is already running against this tree's flash image.",
@@ -456,8 +517,8 @@ def _check_no_foreign_qemu_in_tree():
     )
 
 
-def _check_no_stale_qemu():
-    """Abort only if THIS run's own host ports are occupied.
+def _check_no_stale_qemu(renode=False):
+    """Abort only if THIS run's own host ports are occupied (with `renode`, as gvproxy forwards them).
 
     When --qemu is used, conftest launches its own QEMU on the port block for this
     run's WB_MGE_PORT_SLOT. The preflight must be scoped to THAT block: with runs in
@@ -509,7 +570,9 @@ def _check_no_stale_qemu():
         "  Another run in the same WB_MGE_PORT_SLOT, or an unrelated listener, holds "
         "them.",
         "  Use a different WB_MGE_PORT_SLOT, or kill the stale instance "
-        f"(pkill -f 'file={QEMU_FLASH_PATH},' if it is a leaked QEMU from this tree).",
+        + (f"(pkill -f '[$]flash=@{RENODE_FLASH_PATH}( |$)' if it is a leaked Renode from this tree)."
+           if renode else
+           f"(pkill -f 'file={QEMU_FLASH_PATH},' if it is a leaked QEMU from this tree)."),
     ]
     pytest.exit("\n".join(lines), returncode=1)
 
@@ -526,28 +589,28 @@ def _get_qemu_bin_path():
 
 
 def _wait_for_qemu_ready(base_url, proc):
-    """Poll QEMU until HTTP is responding or process dies."""
+    """Poll the emulator (QEMU, or Renode's launcher) until HTTP is responding or process dies."""
     deadline = time.monotonic() + QEMU_READY_TIMEOUT
     while time.monotonic() < deadline:
         if proc.poll() is not None:
-            return False, f"QEMU process died during startup (exit code {proc.returncode})"
+            return False, f"Emulator process died during startup (exit code {proc.returncode})"
         try:
             requests.get(f"{base_url}/favicon.webp", timeout=2)
             elapsed = QEMU_READY_TIMEOUT - (deadline - time.monotonic())
-            print(f"QEMU ready after {elapsed:.0f}s")
+            print(f"Emulator ready after {elapsed:.0f}s")
             return True, None
         except requests.exceptions.RequestException:
             time.sleep(QEMU_READY_INTERVAL)
-    return False, f"QEMU did not become ready in {QEMU_READY_TIMEOUT}s"
+    return False, f"Emulator did not become ready in {QEMU_READY_TIMEOUT}s"
 
 
 def _dump_qemu_log(label):
-    """Print QEMU log file contents with a header."""
-    log_file = QEMU_LOG_PATH
+    """Print the serial log (SERIAL_LOG_PATH) with a header."""
+    log_file = SERIAL_LOG_PATH
     if not log_file.is_file():
         return
     print(f"\n{'=' * 60}")
-    print(f"QEMU LOG ({label}):")
+    print(f"SERIAL LOG {log_file} ({label}):")
     print('=' * 60)
     print(log_file.read_text())
 
@@ -755,7 +818,7 @@ def _uart_chardev_is_ours(is_qemu: bool = False, config=None) -> bool:
     if config is None:
         return False
     try:
-        if config.getoption("--qemu", default=False):
+        if _emulated(config):
             return True
         ip_option = config.getoption("--ip", default="")
     except (ValueError, AttributeError):
@@ -1196,7 +1259,10 @@ def build_gateway_fixture(port_num: int, uart_tcp_port: int,
 
 @pytest.fixture(scope="session", autouse=True)
 def qemu_process(request):
-    """Launch and manage QEMU process. Active only with --qemu flag."""
+    """Launch and manage QEMU process (--qemu), or Renode (--renode, see _renode_process)."""
+    if request.config.getoption("--renode"):
+        yield from _renode_process(request)
+        return
     if not request.config.getoption("--qemu"):
         yield None
         return
@@ -1316,9 +1382,83 @@ def qemu_process(request):
     # released in pytest_unconfigure, which runs after both.
 
 
+def _renode_process(request):
+    """The --renode half of qemu_process: the Renode build in Renode for the session, its Ethernet on gvproxy.
+
+    renode.mk builds the images (renode-prepare) and is the one place that spells the command (renode-run-command):
+    simulation/renode_run.py, which starts gvproxy and Renode, forwards this slot's host ports to the device once it
+    has its DHCP lease, and on SIGTERM, SIGINT or SIGHUP stops Renode, then gvproxy. It stays in pytest's process
+    group, so Ctrl-C and a closed terminal reach it as they reach pytest, and the kernel sends it SIGTERM when pytest
+    dies; pytest stops it at the end, and on any exception before the tests start. Ready is what it is for QEMU: the
+    web interface answers. The flash image is not regenerated: Renode never writes it back.
+    """
+    # The same preflight as for QEMU, in the same order; see qemu_process
+    _acquire_tree_lock()
+    _check_no_foreign_qemu_in_tree(renode=True)
+    _check_no_stale_qemu(renode=True)
+
+    if not request.config.getoption("--renode-skip-build"):
+        print("Building the Renode images...")
+        result = subprocess.run(["make", "renode-prepare"], cwd=PROJECT_ROOT, check=False,
+                                env=_TREE_LOCK.child_env() if _TREE_LOCK is not None else None)
+        if result.returncode != 0:
+            pytest.exit("make renode-prepare failed", returncode=1)
+    _verify_tree_lock_intact()
+    if not RENODE_FLASH_PATH.is_file():
+        pytest.exit(f"{RENODE_FLASH_PATH} not found (make renode-prepare)", returncode=1)
+
+    result = subprocess.run(["make", "-s", "--no-print-directory", "renode-run-command"],
+                            cwd=PROJECT_ROOT, capture_output=True, text=True, check=False)
+    if result.returncode != 0 or not result.stdout.strip():
+        pytest.exit(f"make renode-run-command failed: {result.stderr.strip()}", returncode=1)
+
+    log_handle = open(RENODE_RUN_LOG_PATH, "w")
+    proc = subprocess.Popen(shlex.split(result.stdout), cwd=PROJECT_ROOT, stdin=subprocess.DEVNULL,
+                            stdout=log_handle, stderr=subprocess.STDOUT,
+                            preexec_fn=_die_with_launcher(os.getpid()))
+    try:
+        print(f"Renode started (renode_run.py PID {proc.pid}), its output: {RENODE_RUN_LOG_PATH}, "
+              f"UART0: {SERIAL_LOG_PATH}")
+        ready, err = _wait_for_qemu_ready(f"http://{request.config.getoption('--ip')}", proc)
+        if not ready:
+            _dump_qemu_log("startup failed")
+            pytest.exit(err, returncode=1)
+        yield proc
+    finally:
+        _stop_renode(proc)
+        log_handle.close()
+        print(f"Renode stopped (renode_run.py PID {proc.pid})")
+    # The tree lock stays until pytest_unconfigure, as for QEMU
+
+
+PR_SET_PDEATHSIG = 1                            # linux/prctl.h
+
+
+def _die_with_launcher(launcher):
+    """For renode_run.py, before it starts: SIGTERM from the kernel when pytest dies (Linux, as Renode here)."""
+    def set_parent_death_signal():
+        ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+        if os.getppid() != launcher:            # pytest died before prctl
+            os.kill(os.getpid(), signal.SIGTERM)
+    return set_parent_death_signal
+
+
+def _stop_renode(proc):
+    """SIGTERM to renode_run.py; it stops Renode, then gvproxy, before it exits. Killed, it leaves both to the
+    kernel, which sends them SIGTERM (renode_run.py starts them with PR_SET_PDEATHSIG)."""
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=RENODE_STOP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
 def pytest_sessionfinish(session, exitstatus):
-    """Dump QEMU log when tests fail."""
-    if not session.config.getoption("--qemu", default=False):
+    """Dump the serial log when tests fail."""
+    if not _emulated(session.config):
         return
     if exitstatus != 0:
         _dump_qemu_log("tests failed")
@@ -1326,8 +1466,8 @@ def pytest_sessionfinish(session, exitstatus):
 
 @pytest.fixture(scope="session")
 def is_qemu(request):
-    """Returns True when running against a QEMU instance (--qemu flag)."""
-    return request.config.getoption("--qemu", default=False)
+    """Returns True when this session runs the device in an emulator it started: --qemu or --renode."""
+    return _emulated(request.config)
 
 
 @pytest.fixture(scope="session")

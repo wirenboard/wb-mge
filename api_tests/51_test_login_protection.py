@@ -14,18 +14,15 @@ waits, POST /auth refuses even the right password, still with HTTP 200 and "auth
 in "retry_after" how many seconds are left.
 """
 
-import time
-
 import pytest
 import requests
 
 from api_client import WBMGEAPI
-from auth_helpers import LOCKED_ERROR, post_auth, wait_out_and_log_in
+from auth_helpers import FIRST_LOCK_S, LOCKED_ERROR, WRONG_ERROR, post_auth, wait_out_and_log_in
 
 FREE_ATTEMPTS = 5
 WRONG_PASSWORD = "not-the-password"
 NEW_PASSWORD = "operator12"
-WRONG_ERROR = "Invalid login or password"
 PASS_EQUALS_LOGIN_ERROR = "Password must differ from the login"
 # Longest lock the tests below can run into; waited out before giving the client back.
 LONGEST_LOCK_S = 2
@@ -151,7 +148,7 @@ def test_client_waits_after_five_failed_logins(api):
 
         # The fifth failure locks the client for 1 s. Waiting that out and failing once more makes
         # it 2 s, a window wide enough for the next request to land in even on a slow emulator.
-        time.sleep(1.1)
+        api.wait_device_seconds(FIRST_LOCK_S)
         data = post_auth(api, WRONG_PASSWORD)
         assert data == {"error": WRONG_ERROR, "auth": False}
 
@@ -161,7 +158,7 @@ def test_client_waits_after_five_failed_logins(api):
         assert data.get("retry_after") in (1, 2), data
         assert "password_set" not in data
 
-        time.sleep(data["retry_after"] + 0.2)
+        api.wait_device_seconds(data["retry_after"])
         data = post_auth(api, WBMGEAPI.DEFAULT_PASSWORD)
         assert data.get("auth") is True, "the right password gets in once the wait is over"
     finally:

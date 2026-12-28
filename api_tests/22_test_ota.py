@@ -25,8 +25,12 @@ from pathlib import Path
 import pytest
 import requests
 
+import conftest
+
 PROJECT_ROOT = Path(__file__).parent.parent
 QEMU_FIRMWARE = PROJECT_ROOT / "build" / "qemu_mge.bin"
+# The application image of the Renode build, which renode.mk builds into build/renode: the fixture under --renode
+RENODE_FIRMWARE = PROJECT_ROOT / "build" / "renode" / "qemu_mge.bin"
 
 # Baudrate options for rs485 settings persistence check
 _BAUDRATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200]
@@ -76,8 +80,8 @@ STALL_RECOVERY_ENV_BUDGET_S = 4 * (OTA_RECV_STALL_TIMEOUT_MS // 1000 + HTTP_RECV
 # Lower bound: the device must NOT answer instantly. Without it the test passes on a firmware that
 # rejects the upload outright (no stall handling at all), which is the opposite of what it checks.
 # Host wall clock can only overstate the guest's ~35 s, so a loaded node cannot trip this one.
-# Under --qemu the "Network timeout 1/N" line proves the same thing precisely; this is what is
-# left when there is no serial to read.
+# In an emulator run (--qemu or --renode) the "Network timeout 1/N" line proves the same thing precisely; this is
+# what is left when there is no serial to read.
 STALL_RECOVERY_MIN_S = 20
 
 # (connect, read), never a scalar. requests applies a scalar to EACH phase separately and
@@ -90,15 +94,15 @@ STALL_INFO_TIMEOUT = (5, STALL_RECOVERY_ENV_BUDGET_S + 30)
 
 
 def _qemu_serial_log_path():
-    """Path to the live QEMU serial capture written by conftest (build/qemu_test.log)."""
-    return os.path.join(os.path.dirname(__file__), "..", "build", "qemu_test.log")
+    """The device's live serial log (conftest.SERIAL_LOG_PATH: QEMU's or Renode's)."""
+    return conftest.SERIAL_LOG_PATH
 
 
 def _serial_log_offset():
-    """Size of the QEMU serial log right now, or None if it cannot be read.
+    """Size of the emulator's serial log right now, or None if it cannot be read.
 
-    Callers must bind this to --qemu rather than to the file existing: conftest opens (and
-    truncates) the log only when it starts QEMU itself, so under `--ip` a leftover from an
+    Callers must bind this to an emulator run (--qemu or --renode) rather than to the file existing: conftest
+    opens (and truncates) the log only when it starts the emulator itself, so under `--ip` a leftover from an
     earlier `make qemu-test` stats fine and never grows — an offset into it reads back as an
     empty tail and would be scored as "the firmware logged nothing". Same trap as in
     33_test_auth_settings.py.
@@ -116,6 +120,28 @@ def _serial_log_offset():
 # firmware constants instead of inferring them from elapsed time.
 _STALL_RETRY_RE = re.compile(r"\((\d+)\) ota_handler: Network timeout (\d+)/(\d+)")
 _STALL_GIVEUP_RE = re.compile(r"\((\d+)\) ota_handler: OTA upload stalled:")
+_UPLOAD_STARTED = "ota_handler: OTA update started"
+UPLOAD_START_TIMEOUT_S = 60
+
+
+def _wait_for_upload_handler(offset, timeout=UPLOAD_START_TIMEOUT_S):
+    """Wait until the serial written since `offset` shows the OTA handler running the upload.
+
+    From that line on the web server is inside the handler and answers nothing else until it
+    returns. Before it, a request on another connection can still be taken first. Returns
+    whether the line came within `timeout` host seconds.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with open(_qemu_serial_log_path(), "r", errors="replace") as fh:
+                fh.seek(offset)
+                if _UPLOAD_STARTED in fh.read():
+                    return True
+        except OSError:
+            pass
+        time.sleep(0.1)
+    return False
 
 
 def _stall_serial_evidence(offset, read_timeout=10.0):
@@ -159,13 +185,16 @@ def _stall_serial_evidence(offset, read_timeout=10.0):
 
 
 @pytest.fixture(scope="module")
-def firmware_bytes():
-    if not QEMU_FIRMWARE.is_file():
-        pytest.skip(f"QEMU firmware fixture missing: {QEMU_FIRMWARE} — run `make qemu-build`")
-    data = QEMU_FIRMWARE.read_bytes()
+def firmware_bytes(pytestconfig):
+    renode = pytestconfig.getoption("--renode")
+    firmware = RENODE_FIRMWARE if renode else QEMU_FIRMWARE
+    if not firmware.is_file():
+        build = "build-idf-project-renode" if renode else "qemu-build"
+        pytest.skip(f"Firmware fixture missing: {firmware} — run `make {build}`")
+    data = firmware.read_bytes()
     magic = struct.unpack_from("<I", data, WB_APP_DESC_OFFSET)[0]
     assert magic == WB_APP_DESC_MAGIC_WORD, (
-        f"Unexpected magic word in {QEMU_FIRMWARE}: 0x{magic:08X}. "
+        f"Unexpected magic word in {firmware}: 0x{magic:08X}. "
         f"Layout constants may be out of date with main/wb_app_desc/wb_app_desc.h"
     )
     return data
@@ -389,7 +418,7 @@ def test_ota_truncated_stream(api, firmware_bytes):
 # conftest's module-scoped rs485 restore is NOT in this budget — it tears down after the LAST item
 # of the file, test_ota_full_update.
 @pytest.mark.timeout(480)
-def test_ota_client_vanishes_without_closing_socket(api, firmware_bytes, pytestconfig):
+def test_ota_client_vanishes_without_closing_socket(api, firmware_bytes, is_qemu):
     """Client disappears mid-upload WITHOUT closing the socket → the device must
     give up on its own and keep serving HTTP.
 
@@ -423,15 +452,23 @@ def test_ota_client_vanishes_without_closing_socket(api, firmware_bytes, pytestc
     ).encode() + sent_chunk
 
     # Snapshot before the POST so the scan below sees only serial from THIS stall; a scan from 0
-    # would match the markers of an earlier one and pass unconditionally. Bound to --qemu, not to
-    # the log being statable — see _serial_log_offset.
-    serial_offset = _serial_log_offset() if pytestconfig.getoption("--qemu") else None
+    # would match the markers of an earlier one and pass unconditionally. Bound to an emulator run, not
+    # to the log being statable — see _serial_log_offset.
+    serial_offset = _serial_log_offset() if is_qemu else None
 
     sock = socket.create_connection((host, port), timeout=30)
     try:
         sock.sendall(request)
         # From here on the client is "gone": the socket stays open and silent.
         stall_start = time.monotonic()
+        # The web server takes whichever request it sees first, and the /info below, over a
+        # connection of its own, can overtake the upload; answered first, it proves nothing.
+        # It goes once the handler runs the upload.
+        if serial_offset is not None:
+            assert _wait_for_upload_handler(serial_offset), (
+                f"the guest never logged '{_UPLOAD_STARTED}' within {UPLOAD_START_TIMEOUT_S}s "
+                f"of the upload: the OTA handler did not take it"
+            )
 
         # A separate connection, because the stalled one is the one under test. The
         # request is queued behind the OTA handler and can only be served once that
@@ -456,8 +493,8 @@ def test_ota_client_vanishes_without_closing_socket(api, firmware_bytes, pytestc
         evidence = _stall_serial_evidence(serial_offset) if serial_offset is not None else None
         if evidence is None:
             warnings.warn(
-                "test_ota_client_vanishes_without_closing_socket: no QEMU serial to read (no "
-                "--qemu, or build/qemu_test.log became unreadable), so the guest-time check on "
+                "test_ota_client_vanishes_without_closing_socket: no serial log to read (no "
+                f"--qemu or --renode, or {_qemu_serial_log_path()} became unreadable), so the guest-time check on "
                 f"the {OTA_RECV_STALL_TIMEOUT_MS} ms stall budget was skipped. Only the host-side "
                 "bounds below ran, and those cannot tell a changed budget from a slow node.",
                 stacklevel=1,
