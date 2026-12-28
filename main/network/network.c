@@ -11,7 +11,7 @@
 #include "sys/socket.h"
 #include "esp_log.h"
 
-#if QEMU_BUILD
+#if WIFI_QEMU_MOCK
     #include "wifi_qemu_mock.h"
 #endif
 
@@ -459,7 +459,7 @@ static esp_err_t init_wifi(wifi_settings_t* wifi_settings, char* hostname)
     wifi_apsta_config_t apsta_cfg = {0};
     make_wifi_apsta_cfg(wifi_settings, &apsta_cfg);
 
-    #if QEMU_BUILD
+    #if WIFI_QEMU_MOCK
         ESP_LOGI(TAG, "Initializing WiFi mock for QEMU");
         esp_err_t result = wifi_init_apsta_qemu(&apsta_cfg, hostname);
     #else
@@ -659,7 +659,7 @@ bool network_wifi_settings_applicable(void)
         return false;
     }
 
-    #if (!QEMU_BUILD)
+    #if (!WIFI_QEMU_MOCK)
         if (!wifi_apsta_is_initialized()) {
             return false;
         }
@@ -791,7 +791,7 @@ esp_err_t network_apply_wifi_settings(network_wifi_apply_t *apply)
     ESP_LOGD(TAG, "Updating WiFi settings...");
 
     esp_err_t ret = ESP_OK;
-    #if QEMU_BUILD
+    #if WIFI_QEMU_MOCK
         ESP_LOGW(TAG, "WiFi config change is not supported in QEMU build");
     #else
         wifi_apsta_config_t apsta_cfg = {0};

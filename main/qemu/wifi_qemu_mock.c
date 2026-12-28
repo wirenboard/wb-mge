@@ -7,7 +7,7 @@ static const char *TAG = "wifi_qemu_mock";
 static wifi_mode_t mock_wifi_mode = WIFI_MODE_NULL;
 static bool mock_wifi_initialized = false;
 
-#if (QEMU_BUILD)
+#if (WIFI_QEMU_MOCK)
 
     esp_err_t wifi_init_apsta_qemu(wifi_apsta_config_t *cfg, const char *ap_ssid)
     {
@@ -93,4 +93,4 @@ static bool mock_wifi_initialized = false;
         return mock_wifi_mode;
     }
 
-#endif // QEMU_BUILD
+#endif // WIFI_QEMU_MOCK

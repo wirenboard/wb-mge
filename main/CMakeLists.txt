@@ -50,7 +50,6 @@ if($ENV{CONFIG_ETH_USE_OPENETH})
     # do NOT compile the real gpio_expander.c here). voltage_monitor stays excluded.
     set(CONDITIONAL_SRCS
         "qemu/ethernet_qemu.c"
-        "qemu/wifi_qemu_mock.c"
         "qemu/hardware_mocks_qemu.c"
         "qemu/virtual_io_qemu.c"
         "qemu/gpio_shim_qemu.c"
@@ -120,6 +119,13 @@ idf_component_register(SRCS ${COMPONENT_SRCS}
 )
 
 target_link_libraries(${COMPONENT_TARGET} "-u wb_app_desc")
+
+# QEMU has no Wi-Fi hardware: the QEMU build runs a mock of the Wi-Fi driver (WIFI_QEMU_MOCK). The Renode build is the
+# QEMU build with OpenETH off (sdkconfig.renode.extra); Renode models the ESP32's Wi-Fi, and that build runs the driver.
+if(CONFIG_ETH_USE_OPENETH)
+    target_sources(${COMPONENT_TARGET} PRIVATE "qemu/wifi_qemu_mock.c")
+    target_compile_definitions(${COMPONENT_TARGET} PRIVATE WIFI_QEMU_MOCK=1)
+endif()
 
 # Optional gcov coverage instrumentation for the application code (this component only).
 # Enable with: idf.py -DCOVERAGE=1 build  (or `make build-idf-project COVERAGE=1`); off by default.

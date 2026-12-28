@@ -19,6 +19,10 @@ include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_RTC_CNTL.c
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_EFUSE.cs
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_SHA.cs
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_RNG.cs
+include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_FE.cs
+include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_REGI2C.cs
+include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_WIFIMAC.cs
+include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_WDEV.cs
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/HostPacer.cs
 path add $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode
 

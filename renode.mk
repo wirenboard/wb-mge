@@ -4,8 +4,10 @@
 
 # The Renode build is the QEMU build - its defaults chain, the sources and the QEMU_BUILD define that
 # CONFIG_ETH_USE_OPENETH=1 in the environment selects in the CMakeLists, the IDF patches of qemu-apply-idf-patches -
-# with sdkconfig.renode.extra on top, which also turns OpenETH off for the device's Ethernet. It has a build directory
-# and an sdkconfig of its own, so neither build reconfigures the other's.
+# with sdkconfig.renode.extra on top, which takes the device's partition table and turns OpenETH off for the device's
+# Ethernet. With OpenETH off the build also leaves out the QEMU build's mock of the Wi-Fi driver (main/CMakeLists.txt):
+# Renode models the ESP32's Wi-Fi, and ESP-IDF's driver runs on it. It has a build directory and an sdkconfig of its
+# own, so neither build reconfigures the other's.
 RENODE_BUILD_DIR := build/renode
 RENODE_SDKCONFIG := sdkconfig.renode_build
 RENODE_SDKCONFIG_DEFAULTS := sdkconfig.qemu.minimal sdkconfig.qemu.extra sdkconfig.renode.extra

@@ -4,7 +4,7 @@
 #include "esp_wifi_types.h"
 #include "esp_netif.h"
 
-#if (QEMU_BUILD)
+#if (WIFI_QEMU_MOCK)
 
     // Mock WiFi functions for QEMU builds
     esp_err_t wifi_init_apsta_qemu(wifi_apsta_config_t *cfg, const char *ap_ssid);
@@ -17,4 +17,4 @@
     #define esp_wifi_set_mode wifi_mock_set_mode
     #define esp_wifi_get_mode wifi_mock_get_mode
 
-#endif // QEMU_BUILD
+#endif // WIFI_QEMU_MOCK
