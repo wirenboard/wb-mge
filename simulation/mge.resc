@@ -12,6 +12,7 @@ $name?="mge"
 
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_SPIController.cs
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/XMC_XM25QH.cs
+include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_DPORT.cs
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32.cs
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_TIMG.cs
 include $ORIGIN/../wb-mcu-simulator/src/wb_mcu_simulator/renode/ESP32_RTC_CNTL.cs
